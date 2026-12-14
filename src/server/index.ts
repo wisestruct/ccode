@@ -254,7 +254,7 @@ function isH5AccessControlRequest(
   }
 
   const kind = classifyH5Request(req, url, context)
-  return kind !== 'local-trusted' && kind !== 'remote-desktop'
+  return kind !== 'local-trusted' && kind !== 'remote-desktop' && kind !== 'web-admin'
 }
 
 function originFromUrl(value: string | null): string | null {
@@ -871,7 +871,7 @@ export function startServer(port = PORT, host = HOST) {
             return corsRejectedResponse(cors)
           }
           const liveRequestKind = classifyH5Request(req, url, h5RequestContext)
-          if (liveRequestKind !== 'local-trusted' && liveRequestKind !== 'remote-desktop') {
+          if (liveRequestKind !== 'local-trusted' && liveRequestKind !== 'remote-desktop' && liveRequestKind !== 'web-admin') {
             return withCors(
               Response.json({ error: 'Desktop-only capability' }, { status: 403 }),
               cors,
@@ -944,7 +944,7 @@ export function startServer(port = PORT, host = HOST) {
               connectedAt: Date.now(),
               channel: 'client',
               clientKind: petAccessAuthorized ? 'pet' : 'full',
-              remoteClient: wsRequestKind === 'remote-desktop' || wsRequestKind === 'h5-browser',
+              remoteClient: wsRequestKind === 'remote-desktop' || wsRequestKind === 'web-admin' || wsRequestKind === 'h5-browser',
               powerActivityLeaseAuthorized: !petAccessAuthorized && isLocalAccessAuthorized(req, localTokenOverride),
               sdkToken: null,
               serverPort,
@@ -954,7 +954,7 @@ export function startServer(port = PORT, host = HOST) {
               livePreview:
                 !petAccessAuthorized &&
                 url.searchParams.get('livePreview') === '1' &&
-                (wsRequestKind === 'local-trusted' || wsRequestKind === 'remote-desktop'),
+                (wsRequestKind === 'local-trusted' || wsRequestKind === 'remote-desktop' || wsRequestKind === 'web-admin'),
               ...(petAccessAuthorized ? {} : { resume: parseResumeRequest(url.searchParams) }),
               ...(wsAdminTokenId ? { adminTokenId: wsAdminTokenId } : {}),
             } as TrackedWebSocketData,

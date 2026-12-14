@@ -1,23 +1,23 @@
 ARG BUN_IMAGE=oven/bun:1.4.3-debian
 ARG APP_VERSION=0.9.3-docker
 ARG INSTALL_CHROMIUM=0
-ARG INSTALL_H5=0
+ARG INSTALL_H5=1
 ARG NODE_VERSION=22.14.0
-ARG CN_MIRROR=0
-ARG APT_MIRROR=
-ARG NPM_REGISTRY=
-ARG NODE_MIRROR=
+ARG CN_MIRROR=1
+ARG APT_MIRROR=http://repo.huaweicloud.com
+ARG NPM_REGISTRY=https://registry.npmmirror.com
+ARG NODE_MIRROR=https://npmmirror.com/mirrors/node
 
 FROM ${BUN_IMAGE} AS deps
-ARG INSTALL_H5=0
+ARG INSTALL_H5=1
 ARG NODE_VERSION=22.14.0
-ARG CN_MIRROR=0
-ARG APT_MIRROR=
-ARG NPM_REGISTRY=
-ARG NODE_MIRROR=
+ARG CN_MIRROR=1
+ARG APT_MIRROR=http://repo.huaweicloud.com
+ARG NPM_REGISTRY=https://registry.npmmirror.com
+ARG NODE_MIRROR=https://npmmirror.com/mirrors/node
 
-# Only install build toolchain + Node 22 LTS when building the optional static H5 bundle.
-# Default standalone server builds (`INSTALL_H5=0`) only need `bun install` and skip apt completely.
+# Only install build toolchain + Node 22 LTS when building the browser UI bundle.
+# API-only builds (`INSTALL_H5=0`) only need `bun install` and skip apt completely.
 RUN if [ "$INSTALL_H5" = "1" ]; then \
       set -eu; \
       MIRROR="$APT_MIRROR"; \
@@ -106,9 +106,9 @@ FROM ${BUN_IMAGE} AS runtime
 ARG APP_VERSION=0.9.3-docker
 ARG INSTALL_CHROMIUM=0
 ARG NODE_VERSION=22.14.0
-ARG CN_MIRROR=0
-ARG APT_MIRROR=
-ARG NODE_MIRROR=
+ARG CN_MIRROR=1
+ARG APT_MIRROR=http://repo.huaweicloud.com
+ARG NODE_MIRROR=https://npmmirror.com/mirrors/node
 
 RUN set -eu; \
     MIRROR="$APT_MIRROR"; \
@@ -128,7 +128,6 @@ RUN set -eu; \
       ca-certificates \
       curl \
       git \
-      gosu \
       openssh-client \
       python3 \
       ripgrep \
@@ -157,34 +156,25 @@ RUN set -eu; \
     fi && \
     rm -rf /var/lib/apt/lists/*
 
-RUN groupadd --gid 10001 cchaha \
-  && useradd --uid 10001 --gid 10001 --create-home --shell /bin/bash cchaha \
-  && mkdir -p /app /workspace /home/cchaha/.claude \
-  && chown -R cchaha:cchaha /app /workspace /home/cchaha/.claude
+RUN mkdir -p /app /workspace /home/root/.claude
 
 WORKDIR /app
 
-COPY --from=deps --chown=cchaha:cchaha /app/package.json /app/bun.lock /app/bunfig.toml /app/preload.ts /app/tsconfig.json ./
-COPY --from=deps --chown=cchaha:cchaha /app/node_modules ./node_modules
-COPY --from=deps --chown=cchaha:cchaha /app/bin ./bin
-COPY --from=deps --chown=cchaha:cchaha /app/src ./src
-COPY --from=deps --chown=cchaha:cchaha /app/stubs ./stubs
-COPY --from=deps --chown=cchaha:cchaha /app/adapters ./adapters
-COPY --from=deps --chown=cchaha:cchaha /app/desktop/package.json ./desktop/package.json
-COPY --from=deps --chown=cchaha:cchaha /app/desktop/dist ./desktop/dist
-COPY deploy/server/entrypoint.sh /usr/local/bin/cc-haha-entrypoint.sh
-RUN chmod 0755 /usr/local/bin/cc-haha-entrypoint.sh \
+COPY --from=deps --chown=root:root /app/package.json /app/bun.lock /app/bunfig.toml /app/preload.ts /app/tsconfig.json ./
+COPY --from=deps --chown=root:root /app/node_modules ./node_modules
+COPY --from=deps --chown=root:root /app/bin ./bin
+COPY --from=deps --chown=root:root /app/src ./src
+COPY --from=deps --chown=root:root /app/stubs ./stubs
+COPY --from=deps --chown=root:root /app/adapters ./adapters
+COPY --from=deps --chown=root:root /app/desktop/package.json ./desktop/package.json
+COPY --from=deps --chown=root:root /app/desktop/dist ./desktop/dist
+COPY deploy/server/entrypoint.sh /usr/local/bin/claude-entrypoint.sh
+RUN chmod 0755 /usr/local/bin/claude-entrypoint.sh \
   && printf '%s\n' \
     '#!/usr/bin/env bash' \
     'set -euo pipefail' \
-    'if [ "$(id -u)" -eq 0 ]; then' \
-    '  if ! gosu cchaha test -x "$PWD" 2>/dev/null; then' \
-    '    cd /app' \
-    '  fi' \
-    '  if [ -n "${CALLER_DIR:-}" ] && ! gosu cchaha test -x "$CALLER_DIR" 2>/dev/null; then' \
-    '    unset CALLER_DIR' \
-    '  fi' \
-    '  exec gosu cchaha bun --no-env-file run /app/bin/claude-haha "$@"' \
+    'if [ ! -x "$PWD" ]; then' \
+    '  cd /app' \
     'fi' \
     'exec bun --no-env-file run /app/bin/claude-haha "$@"' \
     > /usr/local/bin/claude-haha \
@@ -192,23 +182,27 @@ RUN chmod 0755 /usr/local/bin/cc-haha-entrypoint.sh \
     '#!/usr/bin/env bash' \
     'set -euo pipefail' \
     'exec /usr/local/bin/claude-haha server "$@"' \
-    > /usr/local/bin/cc-haha-server \
-  && chmod 0755 /usr/local/bin/claude-haha /usr/local/bin/cc-haha-server
+    > /usr/local/bin/claude-server \
+  && chmod 0755 /usr/local/bin/claude-haha /usr/local/bin/claude-server
 
 ENV NODE_ENV=production \
     APP_VERSION=${APP_VERSION} \
-    CLAUDE_CONFIG_DIR=/home/cchaha/.claude \
+    HOME=/home/root \
+    CLAUDE_CONFIG_DIR=/home/root/.claude \
     CLAUDE_H5_DIST_DIR=/app/desktop/dist \
     CC_HAHA_SERVER_MODE=remote \
     CC_HAHA_WORKSPACE_ROOTS=/workspace \
-    CC_HAHA_CHROME_NO_SANDBOX=1
+    CC_HAHA_CHROME_NO_SANDBOX=1 \
+    IS_SANDBOX=1
 
-VOLUME ["/home/cchaha/.claude", "/workspace"]
+USER root
+
+VOLUME ["/home/root/.claude", "/workspace"]
 
 EXPOSE 3456
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
   CMD curl --noproxy '*' -fsS http://127.0.0.1:3456/health >/dev/null || exit 1
 
-ENTRYPOINT ["/usr/local/bin/cc-haha-entrypoint.sh"]
+ENTRYPOINT ["/usr/local/bin/claude-entrypoint.sh"]
 CMD ["bun", "--no-env-file", "run", "./bin/claude-haha", "server", "start", "--host", "0.0.0.0", "--port", "3456", "--workspace-root", "/workspace"]

@@ -43,18 +43,17 @@ sudo usermod -aG docker "$USER"
 ### 2. 拉取代码并启动容器
 
 ```bash
-git clone https://github.com/NanmiCoder/cc-haha.git /opt/cc-haha
-cd /opt/cc-haha
+git clone https://github.com/NanmiCoder/cc-haha.git /opt/claude
+cd /opt/claude
 ```
 
 根据你的需要任选下面一种启动命令：
 
 ```bash
-# 1) 基础版：启动 cc-haha 服务端（默认监听 0.0.0.0:3456）
+# 1) 标准 Web Server：浏览器界面 + API（默认监听 0.0.0.0:3456）
 docker compose -f deploy/server/docker-compose.yml up -d --build
 
-# 国内大陆服务器强烈建议加 CN_MIRROR=1（自动切换阿里云 Debian APT 源与 npmmirror，加速镜像构建）：
-CN_MIRROR=1 docker compose -f deploy/server/docker-compose.yml up -d --build
+# 默认使用华为云 APT 源与 npmmirror，加速镜像构建
 
 # 2) 带远程浏览器版：额外拉起独立 Chromium 容器，开箱即用 Browser Use
 docker compose -f deploy/server/docker-compose.yml --profile browser up -d --build
@@ -71,29 +70,78 @@ docker compose -f deploy/server/docker-compose.yml --profile browser --profile t
 | 环境变量 | 默认值 | 说明 |
 |---|---|---|
 | `CC_HAHA_PUBLIC_URL` | 空 | **云服务器强烈建议设置**，例如 `https://code.example.com` 或 `http://100.x.y.z:3456`。设置后生成配对串时会自动填入这个外部地址，而不是容器内网 IP |
-| `CN_MIRROR` | `0` | 设为 `1` 开启国内构建加速（容器构建时自动使用阿里云 Debian 镜像源与 `npmmirror` 下载 Node / npm 依赖，避免在 `deb.debian.org` 卡住） |
+| `CN_MIRROR` | `1` | 对应下载源为空时，使用阿里云 Debian APT 源与 `npmmirror` 下载 Node / npm 依赖；显式设置的下载源优先 |
+| `APT_MIRROR` | `http://repo.huaweicloud.com` | Debian APT 下载源，可覆盖为其他镜像源 |
+| `NPM_REGISTRY` | `https://registry.npmmirror.com` | 构建依赖使用的 npm registry，可覆盖为其他 registry |
+| `NODE_MIRROR` | `https://npmmirror.com/mirrors/node` | Node.js 下载源，可覆盖为其他镜像源 |
+| `INSTALL_H5` | `1` | 默认构建桌面 Web 与手机 H5 页面。设为 `0` 可跳过前端依赖安装和构建，仅运行 API 服务 |
 | `CC_HAHA_BIND` | `0.0.0.0:3456` | 宿主机监听地址。如果前面挂了 Caddy / Nginx 反代，改为 `127.0.0.1:3456` 锁死本机 |
+| `CC_HAHA_CONFIG_DIR` | `/home/hostfs/xinggui/com/dclaude` | 宿主机配置目录，挂载到容器 `/home/root/.claude`，保存服务端配置、访问令牌和会话状态 |
 | `CC_HAHA_WORKSPACE_DIR` | `./workspace` | 宿主机挂载到容器 `/workspace` 的项目目录 |
-| `PUID` / `PGID` | `10001` | 容器运行用户 UID / GID。挂载宿主机已有代码目录（常见 `1000:1000`）时传 `PUID=$(id -u) PGID=$(id -g)` 防止无权写入 |
 | `CF_TUNNEL_TOKEN` | 空 | 搭配 `--profile tunnel` 使用固定域名 Named Tunnel 时填入；留空则自动启动免账号的 Quick Tunnel |
 
 如果用了 `--profile tunnel` 的免账号 Quick Tunnel，运行下面命令即可从日志里看到分配好的 `https://xxx.trycloudflare.com` 公网地址：
 
 ```bash
-docker logs cc-haha-tunnel 2>&1 | grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' | tail -n 1
+docker logs claude-tunnel 2>&1 | grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' | tail -n 1
 ```
 
-### 3. 生成一次性配对码
+### 3. 浏览器打开 Web 界面并登录 {#docker-web}
+
+默认镜像已经包含完整的桌面版浏览器界面，无需另装桌面端或单独启动前端：
+
+- 在服务器本机打开 `http://127.0.0.1:3456/`；从其他电脑访问时改为 `http://<服务器IP>:3456/`。使用域名或 Cloudflare Tunnel 时，直接打开对应的 HTTPS 根地址。
+- 手机浏览器可打开 `https://<你的域名>/m`（或对应的 `http://...:3456/m`）。
+- 每次 Docker 启动都会生成一枚名为 `docker-web-admin` 的新管理员令牌，并直接在日志中打印。找到 `Created administrator token "docker-web-admin"`，复制下方以 `cch_srv_...` 开头的完整令牌，粘贴到根地址 `/` 的登录框并连接。已有配置挂载不会阻止打印；重启后请使用最新日志中的令牌。这是原生桌面工作区，不要改用公共远程画面 `/remote`。`cchaha://connect?...` 是桌面端配对串，不是这里要填写的令牌。
+- 手机 H5 页面 `/m` 使用单独的 H5 访问令牌，与上述管理员令牌不能混用。同源浏览器的管理员连接使用 `web-admin` 身份，直接复用桌面 React 设置页面；Electron 客户端配对仍使用 `remote-desktop`，两者互不影响，均不表示 VNC 或远程画面。
+
+```bash
+# 查看启动日志中的管理员令牌
+docker compose -f deploy/server/docker-compose.yml logs claude
+
+# 也可以手动创建额外的管理员令牌：
+# docker exec claude claude-haha server token create --name web-browser
+
+# 健康检查不需要令牌
+curl --fail http://127.0.0.1:3456/health
+```
+
+登录后，管理员令牌保存在当前标签页的 `sessionStorage` 中，刷新后可以继续使用；关闭标签页后需要重新输入。能读取容器日志的人也能读取管理员令牌，请限制日志访问权限并只在可信设备登录，配置模型服务后即可开始使用。公网访问不要长期使用明文 HTTP，先按 [公网安全接入全攻略](./network-https.md) 配置 HTTPS 或私有网络，并把 `CC_HAHA_BIND` 设为 `127.0.0.1:3456`（仅本机反向代理场景）。
+
+如果只需 API 和桌面端远程模式、不需要浏览器页面，可以构建轻量镜像：`INSTALL_H5=0 docker compose -f deploy/server/docker-compose.yml up -d --build`。此模式不提供上述网页，但保留 `/health`、API 和 WebSocket 服务。
+
+### 4. （可选）为桌面端生成一次性配对码
+
+浏览器直接使用上面的访问令牌，无需此步骤。需要连接 cc-haha 桌面端时再执行：
 
 ```bash
 # 如果启动时已设 CC_HAHA_PUBLIC_URL，可直接运行：
-docker exec -it cc-haha-server claude-haha server pair
+docker exec -it claude claude-haha server pair
 
 # 或者在配对时临时指定对外访问地址（域名 / Tailscale IP / CF 隧道地址）：
-docker exec -it cc-haha-server claude-haha server pair --public-url https://code.example.com
+docker exec -it claude claude-haha server pair --public-url https://code.example.com
 ```
 
-终端会输出一行 `cchaha://connect?url=...#pair=...`，跳到本文 [第 4 步：笔记本 10 秒配对](#pair-from-laptop) 即可连上。
+终端会输出一行 `cchaha://connect?url=...#pair=...`，跳到本文 [第 5 步：笔记本 10 秒配对](#pair-from-laptop) 即可连上。
+
+### 数据保存与升级
+
+主服务以 root 用户运行，`CC_HAHA_CONFIG_DIR` 指定的宿主机目录挂载到 `/home/root/.claude`，默认是 `/home/hostfs/xinggui/com/dclaude`，用于保存服务端配置、访问令牌和会话状态。项目文件保存在 `./workspace` 对应的宿主机目录，或由 `CC_HAHA_WORKSPACE_DIR` 指定的目录；备份与迁移时需要同时保留这两个位置。容器内以 root 身份修改挂载目录中的文件，请将配置目录专用于本服务，不要挂载整个宿主机 `/root` 或 `/`。Docker 会声明 `IS_SANDBOX=1`，让 CLI 通过现有的 root 沙箱检查；默认会话权限模式不变，显式选择的 bypass 模式仍由用户控制。
+
+不再使用 `cc_haha_config` 命名卷。若旧版本已有配置，请先备份并复制到新的宿主机配置目录；切换挂载方式不会自动迁移命名卷中的数据。
+
+```bash
+# 拉取新代码、重建并升级；上述配置目录和工作区默认保留
+cd /opt/claude
+git pull
+docker compose -f deploy/server/docker-compose.yml up -d --build
+
+# 查看容器健康状态与运行日志
+docker compose -f deploy/server/docker-compose.yml ps
+docker compose -f deploy/server/docker-compose.yml logs --tail=100 claude
+```
+
+不要使用 `rm -rf` 清理配置目录；这会删除服务端配置、访问令牌和会话状态。
 
 ## 方式二：Linux 一键安装脚本（直接用宿主机环境） {#install-script}
 
@@ -200,7 +248,7 @@ sudo firewall-cmd --permanent --add-service=http --add-service=https
 sudo firewall-cmd --reload
 ```
 
-## 第 4 步：笔记本 10 秒配对连接 {#pair-from-laptop}
+## 第 5 步：笔记本 10 秒配对连接 {#pair-from-laptop}
 
 拿到终端打印的 `cchaha://connect?url=...#pair=...` 连接串后：
 

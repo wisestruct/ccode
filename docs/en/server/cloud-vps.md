@@ -43,18 +43,17 @@ Configure your cloud provider's official Docker registry mirror in `/etc/docker/
 ### 2. Clone and launch
 
 ```bash
-git clone https://github.com/NanmiCoder/cc-haha.git /opt/cc-haha
-cd /opt/cc-haha
+git clone https://github.com/NanmiCoder/cc-haha.git /opt/claude
+cd /opt/claude
 ```
 
 Choose the profile combination that matches your setup:
 
 ```bash
-# 1) Standard server (binds 0.0.0.0:3456)
+# 1) Standard Web Server: browser UI + API (binds 0.0.0.0:3456)
 docker compose -f deploy/server/docker-compose.yml up -d --build
 
-# Mainland China VMs: add CN_MIRROR=1 to use Aliyun APT + npmmirror during image build
-CN_MIRROR=1 docker compose -f deploy/server/docker-compose.yml up -d --build
+# Huawei Cloud APT and npmmirror are used by default to accelerate image builds
 
 # 2) With Remote Browser Use (adds isolated Chromium CDP sidecar)
 docker compose -f deploy/server/docker-compose.yml --profile browser up -d --build
@@ -71,29 +70,78 @@ Key environment variables (set in `deploy/server/.env` or inline):
 | Variable | Default | Purpose |
 |---|---|---|
 | `CC_HAHA_PUBLIC_URL` | Empty | **Strongly recommended on cloud VMs**, e.g. `https://code.example.com` or `http://100.x.y.z:3456`. Ensures pairing strings carry your real external URL instead of a container bridge IP |
-| `CN_MIRROR` | `0` | Set to `1` on Mainland China VMs to use Aliyun Debian APT mirrors and `npmmirror` for Node / npm downloads during image builds |
+| `CN_MIRROR` | `1` | When a download source is empty, use Aliyun Debian APT and `npmmirror` for Node / npm downloads; explicitly configured sources take precedence |
+| `APT_MIRROR` | `http://repo.huaweicloud.com` | Debian APT download source; override to use another mirror |
+| `NPM_REGISTRY` | `https://registry.npmmirror.com` | npm registry used for build dependencies; override to use another registry |
+| `NODE_MIRROR` | `https://npmmirror.com/mirrors/node` | Node.js download source; override to use another mirror |
+| `INSTALL_H5` | `1` | Build the desktop Web and mobile H5 pages by default. Set to `0` to skip frontend dependency installation and builds for an API-only server |
 | `CC_HAHA_BIND` | `0.0.0.0:3456` | Host bind address. Change to `127.0.0.1:3456` when fronting with Caddy or Nginx on the same host |
+| `CC_HAHA_CONFIG_DIR` | `/home/hostfs/xinggui/com/dclaude` | Host configuration directory mounted at `/home/root/.claude` inside the container, storing server configuration, access tokens, and session state |
 | `CC_HAHA_WORKSPACE_DIR` | `./workspace` | Host directory mounted at `/workspace` inside the container |
-| `PUID` / `PGID` | `10001` | Container runtime UID / GID. When mounting an existing host repo (often `1000:1000`), pass `PUID=$(id -u) PGID=$(id -g)` to avoid write-permission errors |
 | `CF_TUNNEL_TOKEN` | Empty | Optional token for a fixed-domain Cloudflare Named Tunnel with `--profile tunnel`; leave blank for a zero-account Quick Tunnel |
 
 When using `--profile tunnel` without a token (Quick Tunnel), print the generated `https://*.trycloudflare.com` URL from container logs:
 
 ```bash
-docker logs cc-haha-tunnel 2>&1 | grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' | tail -n 1
+docker logs claude-tunnel 2>&1 | grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' | tail -n 1
 ```
 
-### 3. Generate a one-time pairing code
+### 3. Open and sign in to the Web UI {#docker-web}
+
+The default image includes the full desktop browser UI. You do not need to install Desktop or start a separate frontend:
+
+- On the server itself, open `http://127.0.0.1:3456/`. From another computer, replace that with `http://<server-ip>:3456/`. With a domain or Cloudflare Tunnel, open the corresponding HTTPS root URL.
+- On a phone, open `https://<your-domain>/m` (or the corresponding `http://...:3456/m`).
+- Every Docker start creates a new `docker-web-admin` administrator token and prints it directly in the logs. Find `Created administrator token "docker-web-admin"` and copy the complete `cch_srv_...` value below it into the login form at `/`, then connect. Mounted configuration does not suppress this token; after a restart, use the latest one in the logs. This opens the native desktop workspace; do not use the public `/remote` view instead. A `cchaha://connect?...` string is for Desktop pairing, not this field.
+- The mobile H5 page `/m` uses a separate H5 access token; it is not interchangeable with the administrator token above. Same-origin browser administrator connections use the `web-admin` identity and reuse the desktop React settings directly. Paired Electron clients continue to use `remote-desktop`; the two identities are independent, and neither means VNC or a streamed remote screen.
+
+```bash
+# Read the administrator token in the startup logs
+docker compose -f deploy/server/docker-compose.yml logs claude
+
+# You can also manually create an additional administrator token:
+# docker exec claude claude-haha server token create --name web-browser
+
+# The health check does not need a token
+curl --fail http://127.0.0.1:3456/health
+```
+
+The administrator token is stored in the current tab's `sessionStorage` and restored on refresh; closing the tab requires signing in again. Anyone who can read the container logs can also read the administrator token: restrict log access, sign in only on a trusted device, then configure a model provider to start working. Do not expose plaintext HTTP to the public Internet for extended use. Follow [Secure Public Access](./network-https.md) to configure HTTPS or a private network, and set `CC_HAHA_BIND=127.0.0.1:3456` when using a reverse proxy on the same host.
+
+For a lighter image with only the API and Desktop Remote Mode, run `INSTALL_H5=0 docker compose -f deploy/server/docker-compose.yml up -d --build`. This mode serves no browser pages, while `/health`, the API, and WebSocket remain available.
+
+### 4. (Optional) Generate a one-time Desktop pairing code
+
+The browser uses the access token above, so skip this step unless you want to connect cc-haha Desktop:
 
 ```bash
 # If CC_HAHA_PUBLIC_URL is already set:
-docker exec -it cc-haha-server claude-haha server pair
+docker exec -it claude claude-haha server pair
 
 # Or pass the external URL explicitly (domain, Tailscale IP, or CF Tunnel URL):
-docker exec -it cc-haha-server claude-haha server pair --public-url https://code.example.com
+docker exec -it claude claude-haha server pair --public-url https://code.example.com
 ```
 
-Copy the printed `cchaha://connect?url=...#pair=...` string and jump to [Step 4: Pair from your laptop](#pair-from-laptop).
+Copy the printed `cchaha://connect?url=...#pair=...` string and jump to [Step 5: Pair from your laptop](#pair-from-laptop).
+
+### Data persistence and upgrades
+
+The main service runs as root. The host directory selected by `CC_HAHA_CONFIG_DIR`, defaulting to `/home/hostfs/xinggui/com/dclaude`, is mounted at `/home/root/.claude` and stores server configuration, access tokens, and session state. Project files are kept in the host directory backing `./workspace`, or the directory selected by `CC_HAHA_WORKSPACE_DIR`. Preserve both locations when backing up or migrating the server. The root user inside the container modifies files in mounted directories: use a dedicated configuration directory and do not mount the host's entire `/root` or `/`. Docker declares `IS_SANDBOX=1` for the CLI's existing root sandbox check. This does not change the default session permission mode; users still control whether to enable bypass mode.
+
+The `cc_haha_config` named volume is no longer used. Back up and copy any existing configuration to the new host directory before switching; changing the mount does not automatically migrate data from the named volume.
+
+```bash
+# Pull new code, rebuild, and upgrade; the config directory and workspace remain by default
+cd /opt/claude
+git pull
+docker compose -f deploy/server/docker-compose.yml up -d --build
+
+# Inspect container health and recent logs
+docker compose -f deploy/server/docker-compose.yml ps
+docker compose -f deploy/server/docker-compose.yml logs --tail=100 claude
+```
+
+Do not use `rm -rf` to clean up the configuration directory: this deletes server configuration, access tokens, and session state.
 
 ## Method 2: One-Line Linux Installer (Direct Host Access) {#install-script}
 
@@ -200,7 +248,7 @@ sudo firewall-cmd --permanent --add-service=http --add-service=https
 sudo firewall-cmd --reload
 ```
 
-## Step 4: Pair from your laptop in 10 seconds {#pair-from-laptop}
+## Step 5: Pair from your laptop in 10 seconds {#pair-from-laptop}
 
 Once the terminal prints `cchaha://connect?url=...#pair=...`:
 

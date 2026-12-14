@@ -363,6 +363,7 @@ export function AppShell() {
   if (!desktopRuntime && h5StartupError) {
     return (
       <H5ConnectionView
+        connectionKind={h5StartupError.connectionKind}
         initialServerUrl={h5StartupError.serverUrl}
         error={h5StartupError.message}
         onConnected={() => setBootstrapNonce((value) => value + 1)}

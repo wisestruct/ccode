@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { getAuthToken, getBaseUrl } from '../api/client'
+import { getAuthToken, getBaseUrl, setBaseUrl } from '../api/client'
+import { getActiveServerMode } from '../lib/serverModeState'
 import { filesToComposerAttachments } from '../lib/composerAttachments'
 import { browserHost } from '../lib/desktopHost/browserHost'
 import type { DesktopHost, ServerProfilesState } from '../lib/desktopHost/types'
+import type { ServerStatusResponse } from '../api/serverStatus'
 import './chatStore'
 import './providerStore'
 import { useSessionStore } from './sessionStore'
@@ -294,6 +296,58 @@ describe('useServerConnectionStore & remote workspace isolation', () => {
     expect(savedRemoteTabs['srv-lan'].openTabs).toEqual([
       { sessionId: 'remote-sess-1', title: 'Remote task', type: 'session' },
     ])
+  })
+
+  it('connects a native Web administrator from the confirmed server status without a host profile switch', () => {
+    setBaseUrl('http://10.2.5.121:3456')
+    useServerConnectionStore.setState({ switchGeneration: 3, connectionStatus: 'connecting', lastError: 'old error' })
+    const status: ServerStatusResponse = {
+      status: 'ok',
+      version: '0.9.2',
+      uptime: 42,
+      protocolVersion: 1,
+      serverMode: 'remote',
+      authKind: 'web-admin',
+      hostInfo: { hostname: 'cloud', platform: 'linux', arch: 'x64' },
+      capabilities: {
+        remoteAdmin: true,
+        filesystemBrowse: true,
+        inlineAttachments: true,
+        managedAdapters: true,
+        remoteTerminal: true,
+        headlessOAuth: true,
+        localOpenWith: true,
+        computerUse: true,
+        workspaceBrowserBridge: true,
+      },
+      workspaceRoots: ['/workspace'],
+    }
+
+    useServerConnectionStore.getState().connectWebAdmin(status)
+    expect(useServerConnectionStore.getState()).toMatchObject({
+      initialized: true,
+      activeProfileId: 'web-admin',
+      activeMode: 'remote',
+      localSidecarRunning: false,
+      profiles: [],
+      connectionStatus: 'online',
+      lastError: null,
+      serverVersion: '0.9.2',
+      protocolVersion: 1,
+      protocolCompatible: true,
+      hostInfo: status.hostInfo,
+      workspaceRoots: ['/workspace'],
+      insecurePublicHttp: false,
+      switchGeneration: 3,
+    })
+    expect(useServerConnectionStore.getState().capabilities).toMatchObject({
+      remoteTerminal: true,
+      headlessOAuth: true,
+      localOpenWith: false,
+      workspaceBrowserBridge: false,
+    })
+    expect(getActiveTabProfileScope()).toBe('web-admin')
+    expect(getActiveServerMode()).toBe('remote')
   })
 
   it('ignores stale refreshServerStatus rejections after switching to another profile', async () => {

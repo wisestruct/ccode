@@ -62,7 +62,7 @@ claude-haha server pair --public-url https://随机名称.trycloudflare.com
 2. 复制页面给出的 Tunnel Token（`eyJ...` 开头那段，或直接复制整条安装命令）。
 3. 在 **Public Hostname** 添加一条路由：
    - **Subdomain / Domain**：填入你的域名，如 `code.example.com`。
-   - **Service**：Type 选 `HTTP`，URL 填 `127.0.0.1:3456`（Docker `--profile tunnel` 下填 `cc-haha-server:3456`）。
+   - **Service**：Type 选 `HTTP`，URL 填 `127.0.0.1:3456`（Docker `--profile tunnel` 下填 `claude:3456`）。
 4. 启动隧道：
    - **Docker 用户**：在 `deploy/server/.env` 中写入 `CF_TUNNEL_TOKEN=<你的Token>` 和 `CC_HAHA_PUBLIC_URL=https://code.example.com`，再执行：
      ```bash
@@ -110,7 +110,7 @@ Tailscale 会在你的笔记本和云服务器（或 Mac mini）之间建立点�
    cc-haha-server pair --public-url http://100.88.12.34:3456
 
    # Docker 容器
-   docker exec -it cc-haha-server claude-haha server pair --public-url http://100.88.12.34:3456
+   docker exec -it claude claude-haha server pair --public-url http://100.88.12.34:3456
    ```
    （Mac mini 用户直接在 **设置 → 服务端连接** 里点击切换到自动识别出的 `100.x.y.z` 地址即可。）
 

@@ -26,7 +26,7 @@ export type ServerStatusResponse = {
   uptime: number
   protocolVersion?: number
   serverMode?: 'local' | 'remote'
-  authKind?: 'local-trusted' | 'remote-desktop' | 'h5-browser'
+  authKind?: 'local-trusted' | 'remote-desktop' | 'web-admin' | 'internal-sdk' | 'h5-browser'
   hostInfo?: ServerHostInfoResponse
   capabilities?: ServerCapabilitiesResponse
   workspaceRoots?: string[]

@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import { getBaseUrl, setAuthToken, setBaseUrl } from '../api/client'
-import { serverStatusApi, type ServerCapabilitiesResponse, type ServerHostInfoResponse } from '../api/serverStatus'
+import { serverStatusApi, type ServerCapabilitiesResponse, type ServerHostInfoResponse, type ServerStatusResponse } from '../api/serverStatus'
 import { wsManager } from '../api/websocket'
 import { getDesktopHost } from '../lib/desktopHost'
 import {
@@ -83,6 +83,7 @@ type ServerConnectionStore = {
   switchGeneration: number
 
   hydrateFromHost: () => Promise<ServerProfilesState | null>
+  connectWebAdmin: (status: ServerStatusResponse) => void
   refreshServerStatus: () => Promise<void>
   saveProfile: (input: ServerProfileSaveInput) => Promise<ServerProfileSummary>
   deleteProfile: (id: string) => Promise<void>
@@ -228,6 +229,34 @@ export const useServerConnectionStore = create<ServerConnectionStore>((set, get)
     } catch {
       return null
     }
+  },
+
+  connectWebAdmin: (status) => {
+    const activeMode = status.serverMode ?? 'remote'
+    const protocolVersion = status.protocolVersion ?? null
+    setActiveTabProfileScope('web-admin')
+    setActiveServerMode(activeMode)
+    set({
+      initialized: true,
+      activeProfileId: 'web-admin',
+      activeMode,
+      localSidecarRunning: false,
+      profiles: [],
+      connectionStatus: 'online',
+      lastError: null,
+      serverVersion: status.version ?? null,
+      protocolVersion,
+      protocolCompatible: protocolVersion === null || protocolVersion === SUPPORTED_SERVER_PROTOCOL_VERSION,
+      hostInfo: status.hostInfo ?? null,
+      workspaceRoots: status.workspaceRoots ?? [],
+      capabilities: {
+        ...DEFAULT_REMOTE_CAPABILITIES,
+        ...status.capabilities,
+        localOpenWith: false,
+        workspaceBrowserBridge: false,
+      },
+      insecurePublicHttp: activeMode === 'remote' && isInsecurePublicHttpServerUrl(getBaseUrl()),
+    })
   },
 
   refreshServerStatus: async () => {

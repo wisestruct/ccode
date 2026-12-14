@@ -1,28 +1,30 @@
+name: ccode
+
 services:
-  cc-haha-server:
-    image: ${CC_HAHA_IMAGE:-cc-haha-server:local}
+  ccode:
+    image: ${CC_HAHA_IMAGE:-ccode:local}
     build:
       context: ../..
       dockerfile: deploy/server/Dockerfile
       args:
         BUN_IMAGE: ${BUN_IMAGE:-oven/bun:1.4.3-debian}
         APP_VERSION: ${APP_VERSION:-0.9.3-docker}
-        # Set CN_MIRROR=1 on Mainland China servers to use Aliyun Debian APT
-        # mirrors and npmmirror for npm / Node downloads during image build.
-        CN_MIRROR: ${CN_MIRROR:-0}
-        APT_MIRROR: ${APT_MIRROR:-}
-        NPM_REGISTRY: ${NPM_REGISTRY:-}
-        NODE_MIRROR: ${NODE_MIRROR:-}
-        # Set INSTALL_H5=1 only if you also want the browser H5 bundle built inside
-        # this image (installs Node 22 and compiles desktop/ + mobile/; default 0 is
-        # faster and sufficient for CC-Haha Desktop Remote Mode).
-        INSTALL_H5: ${INSTALL_H5:-0}
+        # China mirror defaults for APT, npm and Node; override sources as needed.
+        CN_MIRROR: ${CN_MIRROR:-1}
+        APT_MIRROR: ${APT_MIRROR:-http://repo.huaweicloud.com}
+        NPM_REGISTRY: ${NPM_REGISTRY:-https://registry.npmmirror.com}
+        NODE_MIRROR: ${NODE_MIRROR:-https://npmmirror.com/mirrors/node}
+        # Build the desktop browser UI and mobile H5 bundle into the image.
+        # Set INSTALL_H5=0 for a lighter, API-only Server without browser pages.
+        INSTALL_H5: ${INSTALL_H5:-1}
         # Set INSTALL_CHROMIUM=1 to bundle headless Chromium + CJK fonts directly
         # inside this container, or use `--profile browser` below for an isolated
         # Chromium sidecar.
         INSTALL_CHROMIUM: ${INSTALL_CHROMIUM:-0}
-    container_name: cc-haha-server
+    container_name: ccode
+    user: "0:0"
     restart: unless-stopped
+    init: true
     ports:
       # Defaults to 0.0.0.0:3456 so LAN / Tailscale clients can connect immediately.
       # When fronting with Nginx/Caddy or Cloudflare Tunnel (`--profile tunnel`),
@@ -35,30 +37,30 @@ services:
       # strings (essential on cloud VPS/Docker where container IPs are 172.18.x.x):
       # e.g. CC_HAHA_PUBLIC_URL=https://code.example.com
       CC_HAHA_PUBLIC_URL: "${CC_HAHA_PUBLIC_URL:-}"
-      # Match host UID/GID when mounting an existing host workspace directory
-      # (e.g. CC_HAHA_WORKSPACE_DIR=/home/ubuntu/projects PUID=$(id -u) PGID=$(id -g)).
-      PUID: "${PUID:-10001}"
-      PGID: "${PGID:-10001}"
+      HOME: "/root"
+      CLAUDE_CONFIG_DIR: "/root/.claude"
+      IS_SANDBOX: "1"
       # Points Browser Use to the optional `--profile browser` Chromium sidecar by
       # default. When `--profile browser` is not active, DNS fails fast and Browser
       # Use falls back to local Chromium (if built with INSTALL_CHROMIUM=1).
-      CC_HAHA_CHROME_CDP_URL: "${CC_HAHA_CHROME_CDP_URL:-http://cc-haha-browser:9222}"
-      # Optional fixed admin token (otherwise an initial bootstrap token + one-time
-      # pairing string are printed on first start and only SHA-256 hashes are stored):
+      CC_HAHA_CHROME_CDP_URL: "${CC_HAHA_CHROME_CDP_URL:-http://claude-browser:9222}"
+      # Every container start prints a new "docker-web-admin" token in the logs;
+      # only SHA-256 hashes are stored. Anyone with log access can read the token.
+      # Optional additional fixed admin token:
       # CC_HAHA_SERVER_ADMIN_TOKEN: "replace-with-strong-random-token"
     volumes:
-      - cc_haha_config:/home/cchaha/.claude
+      - ${CC_HAHA_CONFIG_DIR:-/home/hostfs/xinggui/com/dclaude}:/root/.claude
       # Note: relative `./workspace` resolves under `deploy/server/workspace`.
-      # Set `CC_HAHA_WORKSPACE_DIR=/abs/path/to/projects` (and matching PUID/PGID)
-      # to mount an existing host workspace directory.
-      - ${CC_HAHA_WORKSPACE_DIR:-./workspace}:/workspace
+      # Set CC_HAHA_WORKSPACE_DIR=/abs/path/to/projects to mount an existing host
+      # workspace directory. The root container user can write to mounted files.
+      - ${CC_HAHA_WORKSPACE_DIR:-./works}:/works
 
   # Optional isolated headless Chromium sidecar for remote Browser Use:
   #   docker compose -f deploy/server/docker-compose.yml --profile browser up -d
-  cc-haha-browser:
+  ccode-browser:
     profiles: ["browser"]
     image: ${CC_HAHA_BROWSER_IMAGE:-chromedp/headless-shell:latest}
-    container_name: cc-haha-browser
+    container_name: browser
     restart: unless-stopped
     shm_size: "2gb"
     init: true
@@ -74,13 +76,13 @@ services:
   # - Named Tunnel (fixed custom domain with CF_TUNNEL_TOKEN):
   #     CC_HAHA_BIND=127.0.0.1:3456 CC_HAHA_PUBLIC_URL=https://code.example.com CF_TUNNEL_TOKEN=<token> \
   #       docker compose -f deploy/server/docker-compose.yml --profile tunnel up -d
-  cc-haha-tunnel:
+  ccode-tunnel:
     profiles: ["tunnel"]
     image: ${CC_HAHA_TUNNEL_IMAGE:-cloudflare/cloudflared:latest}
-    container_name: cc-haha-tunnel
+    container_name: ccode-tunnel
     restart: unless-stopped
     depends_on:
-      - cc-haha-server
+      - ccode
     environment:
       CF_TUNNEL_TOKEN: "${CF_TUNNEL_TOKEN:-}"
     entrypoint: ["/bin/sh", "-c"]
@@ -89,8 +91,5 @@ services:
         if [ -n "$$CF_TUNNEL_TOKEN" ]; then
           exec cloudflared tunnel --no-autoupdate --protocol http2 run --token "$$CF_TUNNEL_TOKEN"
         else
-          exec cloudflared tunnel --no-autoupdate --protocol http2 --url http://cc-haha-server:3456
+          exec cloudflared tunnel --no-autoupdate --protocol http2 --url http://ccode:3456
         fi
-
-volumes:
-  cc_haha_config:

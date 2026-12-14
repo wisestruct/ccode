@@ -15,6 +15,7 @@ import {
 } from '../services/filesystemAccessRoots.js'
 import { H5AccessService } from '../services/h5AccessService.js'
 import { ProviderService } from '../services/providerService.js'
+import { ServerAdminAuthService } from '../services/serverAdminAuthService.js'
 import { sessionService } from '../services/sessionService.js'
 import { hasPowerActivityLeases, releasePowerActivityLease } from '../services/powerActivityLease.js'
 import { sendToSession } from '../ws/handler.js'
@@ -1628,7 +1629,9 @@ describe('remote H5 auth and CORS integration', () => {
     await expectWebSocketOpen(`${wsBaseUrl}/ws/h5-auth-test?token=${token}`)
   })
 
-  test('grants livePreview WS opt-in only to local-trusted or remote-desktop sockets, never h5-browser', async () => {
+  test('grants livePreview WS to local, remote-desktop and web-admin sockets, never h5-browser', async () => {
+    await restartRemoteServer()
+    const admin = await new ServerAdminAuthService().createToken('web-admin-preview-test')
     const token = await enableH5Access({
       allowedOrigins: [PHONE_ORIGIN],
     })
@@ -1665,8 +1668,20 @@ describe('remote H5 auth and CORS integration', () => {
       { Origin: PHONE_ORIGIN },
     )
 
+    const ticketRes = await fetch(`${baseUrl}/api/server-auth/ws-ticket`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${admin.token}`, Origin: baseUrl },
+    })
+    expect(ticketRes.status).toBe(200)
+    const { ticket } = await ticketRes.json() as { ticket: string }
+    const webAdmin = await openAndCollect(
+      `${wsBaseUrl}/ws/${sessionId}?livePreview=1&media=ref&ticket=${encodeURIComponent(ticket)}`,
+      { Origin: baseUrl },
+    )
+
     try {
       await Bun.sleep(20)
+      webAdmin.messages.length = 0
       localOptIn.messages.length = 0
       localDefault.messages.length = 0
       h5Browser.messages.length = 0
@@ -1701,6 +1716,10 @@ describe('remote H5 auth and CORS integration', () => {
       expect(localOptIn.messages.some((m) => m.type === 'computer_use_preview')).toBe(true)
       expect(localDefault.messages.some((m) => m.type === 'computer_use_preview')).toBe(false)
       expect(h5Browser.messages.some((m) => m.type === 'computer_use_preview')).toBe(false)
+      expect(webAdmin.messages.some((m) => m.type === 'computer_use_preview')).toBe(true)
+      const webAdminActivity = webAdmin.messages.find((m) => m.type === 'browser_use_activity')
+      expect(webAdminActivity).toBeDefined()
+      expect('screenshotDataUrl' in (webAdminActivity!.activity as Record<string, unknown>)).toBe(true)
 
       const h5Activity = h5Browser.messages.find((m) => m.type === 'browser_use_activity')
       expect(h5Activity).toBeDefined()
@@ -1709,6 +1728,7 @@ describe('remote H5 auth and CORS integration', () => {
       localOptIn.ws.close()
       localDefault.ws.close()
       h5Browser.ws.close()
+      webAdmin.ws.close()
     }
   })
 })

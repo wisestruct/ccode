@@ -1,4 +1,4 @@
-export type H5RequestKind = 'local-trusted' | 'remote-desktop' | 'internal-sdk' | 'h5-browser'
+export type H5RequestKind = 'local-trusted' | 'remote-desktop' | 'web-admin' | 'internal-sdk' | 'h5-browser'
 export type H5RequestContext = {
   clientAddress: string | null
   trustedRendererOrigin?: string | null
@@ -261,6 +261,23 @@ function isFilesystemCapabilityPath(pathname: string): boolean {
     pathname.startsWith('/preview-fs/')
 }
 
+function hasSameOriginBrowserEvidence(request: Request, url: URL, origin: string | null): boolean {
+  if (origin) {
+    try {
+      return new URL(origin).origin === url.origin
+    } catch {
+      return false
+    }
+  }
+
+  if (request.headers.get('Sec-Fetch-Site') !== 'same-origin') return false
+  try {
+    return new URL(request.headers.get('Referer') ?? '').origin === url.origin
+  } catch {
+    return false
+  }
+}
+
 export function classifyH5Request(
   request: Request,
   url: URL,
@@ -268,9 +285,15 @@ export function classifyH5Request(
 ): H5RequestKind {
   const origin = request.headers.get('Origin')
   const localTrusted = isLocalTrustedRequest(request, url, context, origin)
+  const webAdministrator =
+    context.localAccessAuthorized !== true &&
+    context.remoteDesktopAuthorized === true &&
+    hasSameOriginBrowserEvidence(request, url, origin)
   if (isFilesystemCapabilityPath(url.pathname)) {
-    if (localTrusted) return 'local-trusted'
+    if (context.localAccessAuthorized === true && localTrusted) return 'local-trusted'
+    if (webAdministrator) return 'web-admin'
     if (context.remoteDesktopAuthorized === true) return 'remote-desktop'
+    if (localTrusted) return 'local-trusted'
     return 'h5-browser'
   }
 
@@ -278,12 +301,14 @@ export function classifyH5Request(
     return 'internal-sdk'
   }
 
+  if (context.localAccessAuthorized === true && localTrusted) return 'local-trusted'
+
+  if (webAdministrator) return 'web-admin'
+
+  if (context.remoteDesktopAuthorized === true) return 'remote-desktop'
+
   if (localTrusted) {
     return 'local-trusted'
-  }
-
-  if (context.remoteDesktopAuthorized === true) {
-    return 'remote-desktop'
   }
 
   return 'h5-browser'

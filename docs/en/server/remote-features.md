@@ -60,7 +60,7 @@ Because the built-in Workspace Browser only lives inside a local Electron window
 
 ### 1. Prepare Chrome / Chromium on the server
 
-- **Docker Compose**: launch with `--profile browser` to run the isolated `cc-haha-browser` sidecar, pre-wired via `CC_HAHA_CHROME_CDP_URL=http://cc-haha-browser:9222` (the server resolves container DNS names to IP literals automatically to satisfy Chromium's DevTools `Host` header check).
+- **Docker Compose**: launch with `--profile browser` to run the isolated `claude-browser` sidecar, pre-wired via `CC_HAHA_CHROME_CDP_URL=http://claude-browser:9222` (the server resolves container DNS names to IP literals automatically to satisfy Chromium's DevTools `Host` header check).
 - **One-line Linux installer**: pass `--with-browser` to install headless Chromium together with `fonts-noto-cjk` CJK fonts; or install Chromium / Google Chrome manually, then enable **Browser Use** and **Auto-launch Managed Chrome on demand** in **Settings → Browser Use**.
 - **External CDP sidecar**: enter any `http://<host>:9222` endpoint under **Settings → Browser Use → External / Sidecar CDP Endpoint** and click **Connect CDP**.
 

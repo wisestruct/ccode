@@ -1,3 +1,4 @@
+// @vitest-environment-options { "url": "http://127.0.0.1:1420/" }
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const clientMocks = vi.hoisted(() => ({
@@ -165,7 +166,7 @@ describe('desktopRuntime browser H5 bootstrap', () => {
     expect(clientMocks.postVerify).toHaveBeenCalledWith('/api/h5-access/verify')
   })
 
-  it('uses the current browser origin when the H5 shell is served by the desktop server', async () => {
+  it('uses the current browser origin when the local desktop shell is served by its server', async () => {
     globalThis.fetch = vi.fn().mockResolvedValue(
       healthOkResponse(),
     ) as typeof fetch

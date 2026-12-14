@@ -60,7 +60,7 @@ With any domain managed on free Cloudflare DNS, you get a permanent HTTPS hostna
 2. Copy the Tunnel Token (starting with `eyJ...`, or the full install command).
 3. Under **Public Hostname**, add a route:
    - **Subdomain / Domain**: e.g. `code.example.com`.
-   - **Service**: Type `HTTP`, URL `127.0.0.1:3456` (or `cc-haha-server:3456` inside Docker `--profile tunnel`).
+   - **Service**: Type `HTTP`, URL `127.0.0.1:3456` (or `claude:3456` inside Docker `--profile tunnel`).
 4. Start the tunnel:
    - **Docker**: put `CF_TUNNEL_TOKEN=<your-token>` and `CC_HAHA_PUBLIC_URL=https://code.example.com` in `deploy/server/.env`, then run:
      ```bash
@@ -106,7 +106,7 @@ Tailscale builds a peer-to-peer WireGuard mesh between your laptop and your clou
    cc-haha-server pair --public-url http://100.88.12.34:3456
 
    # Docker container
-   docker exec -it cc-haha-server claude-haha server pair --public-url http://100.88.12.34:3456
+   docker exec -it claude claude-haha server pair --public-url http://100.88.12.34:3456
    ```
    (On Mac mini Host Mode, simply select the auto-detected `100.x.y.z` address in **Settings → Server & Cloud**.)
 

@@ -16,7 +16,6 @@ site/dist
 site/node_modules
 mobile/.expo
 mobile/dist
-docs/images
 *.dmg
 *.zip
 *.exe
@@ -24,6 +23,3 @@ docs/images
 *.deb
 *.rpm
 *.log
-.env
-.env.*
-!.env.example

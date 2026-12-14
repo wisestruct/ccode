@@ -6,11 +6,15 @@ import {
   setAuthToken,
   setBaseUrl,
 } from '../api/client'
+import type { ServerStatusResponse } from '../api/serverStatus'
 import { getDesktopHost } from './desktopHost'
 import { isPublicAccessRuntime } from './publicAccessRuntime'
+import { useServerConnectionStore } from '../stores/serverConnectionStore'
+import { setWebAdminSession } from './webAdminSessionState'
 
 export const H5_SERVER_URL_STORAGE_KEY = 'cc-haha-h5-server-url'
 export const H5_TOKEN_STORAGE_KEY = 'cc-haha-h5-token'
+export const WEB_ADMIN_TOKEN_STORAGE_KEY = 'cc-haha-web-admin-token'
 
 const LOCAL_HEALTHCHECK_MAX_ATTEMPTS = 30
 const LOCAL_HEALTHCHECK_RETRY_DELAY_MS = 250
@@ -38,12 +42,19 @@ export type StoredH5Connection = {
 export class H5ConnectionRequiredError extends Error {
   readonly serverUrl: string
   readonly reason: H5ConnectionFailureReason
+  readonly connectionKind: 'h5' | 'admin'
 
-  constructor(message: string, serverUrl: string, reason: H5ConnectionFailureReason) {
+  constructor(
+    message: string,
+    serverUrl: string,
+    reason: H5ConnectionFailureReason,
+    connectionKind: 'h5' | 'admin' = 'h5',
+  ) {
     super(message)
     this.name = 'H5ConnectionRequiredError'
     this.serverUrl = serverUrl
     this.reason = reason
+    this.connectionKind = connectionKind
   }
 }
 
@@ -157,6 +168,99 @@ export async function saveAndVerifyH5Connection(serverUrl: string, token: string
   return normalizedServerUrl
 }
 
+export async function saveAndVerifyWebAdminConnection(token: string) {
+  const serverUrl = getSameOriginServerUrl()
+  const normalizedToken = normalizeToken(token)
+  if (!serverUrl || !isNativeWebDesktopPath(window.location.pathname)) {
+    throw new Error('Administrator login is only available on the desktop Web Server.')
+  }
+
+  if (!normalizedToken) {
+    setAuthToken(null)
+    throw new H5ConnectionRequiredError(
+      'Enter your administrator token to continue.',
+      serverUrl,
+      'missing-token',
+      'admin',
+    )
+  }
+
+  setBaseUrl(serverUrl)
+  setAuthToken(normalizedToken)
+  try {
+    await waitForHealth(serverUrl)
+    await verifyWebAdminConnection(serverUrl, normalizedToken)
+  } catch (error) {
+    forgetRejectedWebAdminToken(error, normalizedToken)
+    throw normalizeWebAdminError(error, serverUrl)
+  }
+  markDesktopServerReady()
+}
+
+function isNativeWebDesktopPath(pathname: string) {
+  const path = pathname.replace(/\/+$/, '')
+  return path === '' || path === '/index.html'
+}
+
+function readStoredWebAdminToken() {
+  if (typeof window === 'undefined') return null
+  try {
+    return normalizeToken(window.sessionStorage.getItem(WEB_ADMIN_TOKEN_STORAGE_KEY))
+  } catch {
+    return null
+  }
+}
+
+function rememberWebAdminToken(token: string) {
+  if (typeof window === 'undefined') return
+  try {
+    window.sessionStorage.setItem(WEB_ADMIN_TOKEN_STORAGE_KEY, token)
+  } catch {
+    // Storage restrictions do not prevent the current authenticated connection.
+  }
+}
+
+function forgetRejectedWebAdminToken(error: unknown, token: string) {
+  setAuthToken(null)
+  if (error instanceof H5ConnectionRequiredError &&
+    error.connectionKind === 'admin' &&
+    error.reason === 'invalid-token' &&
+    readStoredWebAdminToken() === token) {
+    try {
+      window.sessionStorage.removeItem(WEB_ADMIN_TOKEN_STORAGE_KEY)
+    } catch {
+      // Ignore storage failures.
+    }
+  }
+}
+
+function normalizeWebAdminError(error: unknown, serverUrl: string) {
+  if (error instanceof H5ConnectionRequiredError && error.connectionKind === 'admin') {
+    return error
+  }
+  if (error instanceof Error && error.message.startsWith('Server healthcheck failed')) {
+    return new H5ConnectionRequiredError(
+      `Unable to reach ${serverUrl}. Check the server URL or network access.`,
+      serverUrl,
+      'unreachable',
+      'admin',
+    )
+  }
+  const message = error instanceof Error ? error.message : ''
+  const status = typeof error === 'object' && error !== null && 'status' in error
+    ? (error as { status?: unknown }).status
+    : undefined
+  const unauthorized = status === 401 || status === 403 ||
+    message.includes('401') || message.includes('403') ||
+    message.toLowerCase().includes('unauthorized')
+  return new H5ConnectionRequiredError(
+    unauthorized ? 'The administrator token is invalid.' : 'Unable to verify the server administrator token.',
+    serverUrl,
+    unauthorized ? 'invalid-token' : 'verify-failed',
+    'admin',
+  )
+}
+
 export function isH5ConnectionRequiredError(error: unknown): error is H5ConnectionRequiredError {
   return error instanceof H5ConnectionRequiredError
 }
@@ -200,6 +304,7 @@ export async function initializeDesktopServerUrl(options?: InitializeDesktopServ
 }
 
 async function initializeBrowserServerUrl(fallbackUrl: string, signal?: AbortSignal) {
+  setWebAdminSession(false)
   if (isPublicAccessRuntime()) {
     const origin = window.location.origin
     setBaseUrl(origin)
@@ -232,9 +337,17 @@ async function initializeBrowserServerUrl(fallbackUrl: string, signal?: AbortSig
   // must never inherit credentials paired with a different authority.
   let token = (stored.serverUrl === requestedUrl ? stored.token : null) ?? queryToken
   const browserH5Runtime = requiresH5AuthForServerUrl(requestedUrl)
+  const webAdminRuntime =
+    requestedImplicitSameOrigin &&
+    browserH5Runtime &&
+    isNativeWebDesktopPath(window.location.pathname) &&
+    !query?.get('h5Token')
+  const webAdminToken = webAdminRuntime
+    ? normalizeToken(query?.get('token')) ?? readStoredWebAdminToken()
+    : null
 
   setBaseUrl(requestedUrl)
-  setAuthToken(browserH5Runtime ? token : null)
+  setAuthToken(webAdminRuntime ? webAdminToken : browserH5Runtime ? token : null)
   try {
     await waitForHealth(requestedUrl, signal)
   } catch (error) {
@@ -255,11 +368,27 @@ async function initializeBrowserServerUrl(fallbackUrl: string, signal?: AbortSig
       return fallbackUrl
     }
 
+    if (webAdminRuntime) {
+      throw normalizeWebAdminError(error, requestedUrl)
+    }
     if (browserH5Runtime) {
       setAuthToken(null)
       throw normalizeBrowserH5Error(error, requestedUrl)
     }
     throw error
+  }
+
+  if (webAdminRuntime) {
+    try {
+      await verifyWebAdminConnection(requestedUrl, webAdminToken, signal)
+    } catch (error) {
+      throw normalizeWebAdminError(error, requestedUrl)
+    }
+    if (query?.has('token')) {
+      clearBrowserQueryToken()
+    }
+    markDesktopServerReady()
+    return requestedUrl
   }
 
   if (!browserH5Runtime) {
@@ -298,12 +427,7 @@ async function initializeBrowserServerUrl(fallbackUrl: string, signal?: AbortSig
   }
 
   rememberVerifiedH5Connection(requestedUrl, token)
-  if (typeof window !== 'undefined') {
-    const url = new URL(window.location.href)
-    url.searchParams.delete('h5Token')
-    url.searchParams.delete('token')
-    window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash)
-  }
+  clearBrowserQueryToken()
 
   markDesktopServerReady()
   return requestedUrl
@@ -425,6 +549,66 @@ async function waitForHealth(serverUrl: string, signal?: AbortSignal) {
 
 async function verifyH5Access() {
   await api.post<{ ok: true }>('/api/h5-access/verify')
+}
+
+async function verifyWebAdminConnection(serverUrl: string, token: string | null, signal?: AbortSignal) {
+  if (!token) {
+    setAuthToken(null)
+    throw new H5ConnectionRequiredError(
+      'Enter your administrator token to continue.',
+      serverUrl,
+      'missing-token',
+      'admin',
+    )
+  }
+
+  try {
+    const response = await fetch(`${serverUrl}/api/status`, {
+      method: 'POST',
+      cache: 'no-store',
+      headers: { Authorization: `Bearer ${token}` },
+      signal,
+    })
+    if (response.status === 401 || response.status === 403) {
+      throw new H5ConnectionRequiredError(
+        'The administrator token is invalid.',
+        serverUrl,
+        'invalid-token',
+        'admin',
+      )
+    }
+    if (!response.ok) {
+      throw new Error(`Administrator token verification returned ${response.status}`)
+    }
+    const status = await response.json().catch(() => null) as ServerStatusResponse | null
+    if (!status || status.status !== 'ok') {
+      throw new Error('Administrator token verification returned an invalid response')
+    }
+    if (status.authKind !== 'web-admin') {
+      throw new H5ConnectionRequiredError(
+        'The server did not confirm a same-origin administrator session.',
+        serverUrl,
+        'verify-failed',
+        'admin',
+      )
+    }
+    rememberWebAdminToken(token)
+    setAuthToken(token)
+    setWebAdminSession(true)
+    useServerConnectionStore.getState().connectWebAdmin(status)
+  } catch (error) {
+    setWebAdminSession(false)
+    forgetRejectedWebAdminToken(error, token)
+    throw error
+  }
+}
+
+function clearBrowserQueryToken() {
+  if (typeof window === 'undefined') return
+  const url = new URL(window.location.href)
+  url.searchParams.delete('h5Token')
+  url.searchParams.delete('token')
+  window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash)
 }
 
 async function ensureBrowserApiAccessibleWithoutH5(serverUrl: string) {

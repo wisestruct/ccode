@@ -33,7 +33,7 @@ Look up the error or symptom you see below. For local desktop installation, blan
    ```bash
    curl -i http://127.0.0.1:3456/health
    ```
-   A healthy server returns `{"status":"ok",...}`. If it fails locally, inspect logs with `sudo journalctl -u cc-haha-server -n 50` (or `docker logs --tail 50 cc-haha-server`).
+   A healthy server returns `{"status":"ok",...}`. If it fails locally, inspect logs with `sudo journalctl -u cc-haha-server -n 50` (or `docker logs --tail 50 claude`).
 
 ## 401 / 403, Expired Pairing Code, or Locked Out {#auth}
 
@@ -70,7 +70,7 @@ Look up the error or symptom you see below. For local desktop installation, blan
   ```
 - **Docker Compose hosts**:
   ```bash
-  cd /opt/cc-haha
+  cd /opt/claude
   git pull --ff-only
   docker compose -f deploy/server/docker-compose.yml up -d --build
   ```
@@ -89,9 +89,9 @@ Look up the error or symptom you see below. For local desktop installation, blan
   curl -fsSL https://fastly.jsdelivr.net/gh/NanmiCoder/cc-haha@main/deploy/server/install.sh | bash -s -- --cn
   ```
   If `git clone` is also slow, set `CC_HAHA_REPO_URL=<git-mirror>` beforehand.
-- **Docker pulls & builds**: configure your cloud provider's registry mirror in `/etc/docker/daemon.json`, run `sudo systemctl restart docker`, and pass `CN_MIRROR=1` when building to use Aliyun APT mirrors and `npmmirror`:
+- **Docker pulls & builds**: Docker Compose uses Huawei Cloud APT and `npmmirror` by default. Override `APT_MIRROR`, `NPM_REGISTRY`, or `NODE_MIRROR` to change individual download sources:
   ```bash
-  CN_MIRROR=1 docker compose -f deploy/server/docker-compose.yml up -d --build
+  docker compose -f deploy/server/docker-compose.yml up -d --build
   ```
 
 ### 2. Remote Claude / ChatGPT / Grok OAuth times out on a Mainland China VM

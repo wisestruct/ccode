@@ -33,7 +33,7 @@ order: 5
    ```bash
    curl -i http://127.0.0.1:3456/health
    ```
-   正常会返回 `{"status":"ok",...}`。如果本机都没通，查看服务日志：`sudo journalctl -u cc-haha-server -n 50`（Docker 用 `docker logs --tail 50 cc-haha-server`）。
+   正常会返回 `{"status":"ok",...}`。如果本机都没通，查看服务日志：`sudo journalctl -u cc-haha-server -n 50`（Docker 用 `docker logs --tail 50 claude`）。
 
 ## 401 / 403、配对码过期或连续输错被锁定 {#auth}
 
@@ -70,7 +70,7 @@ order: 5
   ```
 - **Docker Compose 部署的服务器**：
   ```bash
-  cd /opt/cc-haha
+  cd /opt/claude
   git pull --ff-only
   docker compose -f deploy/server/docker-compose.yml up -d --build
   ```
@@ -89,9 +89,9 @@ order: 5
   curl -fsSL https://fastly.jsdelivr.net/gh/NanmiCoder/cc-haha@main/deploy/server/install.sh | bash -s -- --cn
   ```
   若 GitHub `git clone` 也慢，可指定镜像仓库地址：`CC_HAHA_REPO_URL=<镜像地址> curl ... | bash -s -- --cn`。
-- **Docker 镜像与构建**：先在 `/etc/docker/daemon.json` 配置云厂商官方加速源并执行 `sudo systemctl restart docker`，构建时加 `CN_MIRROR=1` 自动切换阿里云 Debian APT 源与 `npmmirror`：
+- **Docker 镜像与构建**：Docker Compose 默认使用华为云 APT 源与 `npmmirror`。可分别通过 `APT_MIRROR`、`NPM_REGISTRY`、`NODE_MIRROR` 覆盖下载源：
   ```bash
-  CN_MIRROR=1 docker compose -f deploy/server/docker-compose.yml up -d --build
+  docker compose -f deploy/server/docker-compose.yml up -d --build
   ```
 
 ### 2. 国内云主机远程登录 Claude / ChatGPT / Grok OAuth 失败或超时

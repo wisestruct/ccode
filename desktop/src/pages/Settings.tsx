@@ -50,9 +50,11 @@ import { AboutSettings } from './settings/AboutSettings'
 import { ProviderSettings } from './settings/ProviderSettings'
 import { ServerConnectionSettings } from './settings/ServerConnectionSettings'
 import { SERVER_CONNECTION_UI_ENABLED } from '../lib/serverModeState'
+import { isWebAdminSession } from '../lib/webAdminSessionState'
 
 export function Settings() {
-  return getDesktopHost().isDesktop ? <DesktopSettings /> : <H5Settings />
+  const webAdmin = isWebAdminSession()
+  return getDesktopHost().isDesktop || webAdmin ? <DesktopSettings /> : <H5Settings />
 }
 
 type SettingsNavEntry = {
@@ -86,8 +88,14 @@ const SETTINGS_NAV: SettingsNavEntry[] = ALL_SETTINGS_NAV.filter(
   (entry) => SERVER_CONNECTION_UI_ENABLED || entry.tab !== 'serverConnection',
 )
 
-function resolveVisibleSettingsTab(tab: SettingsTab): SettingsTab {
-  if (!SERVER_CONNECTION_UI_ENABLED && tab === 'serverConnection') {
+function resolveSettingsNav(webAdmin: boolean): SettingsNavEntry[] {
+  return webAdmin
+    ? SETTINGS_NAV.filter((entry) => entry.tab !== 'serverConnection' && entry.tab !== 'pets')
+    : SETTINGS_NAV
+}
+
+function resolveVisibleSettingsTab(tab: SettingsTab, webAdmin: boolean): SettingsTab {
+  if ((!SERVER_CONNECTION_UI_ENABLED && tab === 'serverConnection') || (webAdmin && (tab === 'serverConnection' || tab === 'pets'))) {
     return 'providers'
   }
   return tab
@@ -108,8 +116,9 @@ function isEditableElement(target: EventTarget | null): boolean {
 }
 
 export function DesktopSettings() {
+  const webAdmin = isWebAdminSession()
   const storedActiveTab = useUIStore((s) => s.activeSettingsTab)
-  const activeTab = resolveVisibleSettingsTab(storedActiveTab)
+  const activeTab = resolveVisibleSettingsTab(storedActiveTab, webAdmin)
   const setActiveTab = useUIStore((s) => s.setActiveSettingsTab)
   const pendingSettingsTab = useUIStore((s) => s.pendingSettingsTab)
   const contentRef = useRef<HTMLDivElement>(null)
@@ -129,10 +138,10 @@ export function DesktopSettings() {
 
   useEffect(() => {
     if (!pendingSettingsTab) return
-    setActiveTab(resolveVisibleSettingsTab(pendingSettingsTab))
+    setActiveTab(resolveVisibleSettingsTab(pendingSettingsTab, webAdmin))
     if (contentRef.current) contentRef.current.scrollTop = 0
     useUIStore.getState().setPendingSettingsTab(null)
-  }, [pendingSettingsTab, setActiveTab])
+  }, [pendingSettingsTab, setActiveTab, webAdmin])
 
   useEffect(() => {
     const handleKeyDown = (event: globalThis.KeyboardEvent) => {
@@ -165,7 +174,7 @@ export function DesktopSettings() {
     [normalizedQuery, t],
   )
 
-  const filteredNav = useMemo(() => SETTINGS_NAV.filter(matchesEntry), [matchesEntry])
+  const filteredNav = useMemo(() => resolveSettingsNav(webAdmin).filter(matchesEntry), [matchesEntry, webAdmin])
   const showAbout = matchesEntry(SETTINGS_NAV_ABOUT)
   const visibleEntries = useMemo(
     () => (showAbout ? [...filteredNav, SETTINGS_NAV_ABOUT] : filteredNav),
@@ -291,7 +300,7 @@ export function DesktopSettings() {
             {activeTab === 'skills' && <SkillSettings />}
             {activeTab === 'memory' && <MemorySettings />}
             {activeTab === 'plugins' && <PluginSettings />}
-            {activeTab === 'pets' && <PetSettings />}
+            {!webAdmin && activeTab === 'pets' && <PetSettings />}
             {activeTab === 'browserUse' && <BrowserUseSettings />}
             {activeTab === 'computerUse' && <ComputerUseSettings />}
             {activeTab === 'diagnostics' && <DiagnosticsSettings />}

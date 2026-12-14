@@ -2348,6 +2348,36 @@ describe('Status API', () => {
     expect(res.status).toBe(405)
   })
 
+  it('allows same-origin web administrator verification without allowing ordinary remote POST', async () => {
+    const webAdminRequest = makeRequest('POST', '/api/status')
+    const webAdminResponse = await handleStatusApi(
+      webAdminRequest.req,
+      webAdminRequest.url,
+      webAdminRequest.segments,
+      'web-admin',
+    )
+    expect(webAdminResponse.status).toBe(200)
+    await expect(webAdminResponse.json()).resolves.toMatchObject({ authKind: 'web-admin' })
+
+    const remoteRequest = makeRequest('POST', '/api/status')
+    const remoteResponse = await handleStatusApi(
+      remoteRequest.req,
+      remoteRequest.url,
+      remoteRequest.segments,
+      'remote-desktop',
+    )
+    expect(remoteResponse.status).toBe(405)
+
+    const diagnosticsRequest = makeRequest('POST', '/api/status/diagnostics')
+    const diagnosticsResponse = await handleStatusApi(
+      diagnosticsRequest.req,
+      diagnosticsRequest.url,
+      diagnosticsRequest.segments,
+      'web-admin',
+    )
+    expect(diagnosticsResponse.status).toBe(405)
+  })
+
   it('should return 404 for unknown status endpoint', async () => {
     const { req, url, segments } = makeRequest('GET', '/api/status/nonexistent')
     const res = await handleStatusApi(req, url, segments)

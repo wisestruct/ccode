@@ -2,14 +2,19 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import '@testing-library/jest-dom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { H5ConnectionView } from './H5ConnectionView'
-import { readStoredH5Connection, saveAndVerifyH5Connection } from '../../lib/desktopRuntime'
+import { readStoredH5Connection, saveAndVerifyH5Connection, saveAndVerifyWebAdminConnection } from '../../lib/desktopRuntime'
 import { useSettingsStore } from '../../stores/settingsStore'
 
-vi.mock('../../lib/desktopRuntime', () => ({ readStoredH5Connection: vi.fn(), saveAndVerifyH5Connection: vi.fn() }))
+vi.mock('../../lib/desktopRuntime', () => ({
+  readStoredH5Connection: vi.fn(),
+  saveAndVerifyH5Connection: vi.fn(),
+  saveAndVerifyWebAdminConnection: vi.fn(),
+}))
 beforeEach(() => {
   useSettingsStore.setState({ locale: 'en' })
   vi.mocked(readStoredH5Connection).mockReturnValue({ serverUrl: 'https://paired.example', token: 'saved-token' })
   vi.mocked(saveAndVerifyH5Connection).mockResolvedValue('https://paired.example')
+  vi.mocked(saveAndVerifyWebAdminConnection).mockResolvedValue(undefined)
 })
 afterEach(() => { cleanup(); vi.resetAllMocks() })
 
@@ -25,6 +30,24 @@ it('retries a remembered pairing after a network failure without asking for its 
 it('does not offer the saved credential to another entered server', () => {
   render(<H5ConnectionView initialServerUrl="https://other.example" onConnected={vi.fn()} />)
   expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument()
+})
+
+it('submits the administrator token for the native desktop without exposing H5 pairing', async () => {
+  const connected = vi.fn()
+  render(<H5ConnectionView connectionKind="admin" error="The administrator token is invalid." onConnected={connected} />)
+
+  expect(screen.getByRole('heading', { name: 'Connect to Web Server' })).toBeInTheDocument()
+  expect(screen.getByRole('alert')).toHaveTextContent('The administrator token is invalid.')
+  expect(screen.queryByLabelText('Server URL')).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument()
+  expect(screen.queryByText(/saved H5 token/)).not.toBeInTheDocument()
+
+  fireEvent.change(screen.getByLabelText(/Administrator Token/), { target: { value: 'cch_srv_admin' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Connect' }))
+
+  await vi.waitFor(() => expect(connected).toHaveBeenCalledOnce())
+  expect(saveAndVerifyWebAdminConnection).toHaveBeenCalledWith('cch_srv_admin')
+  expect(saveAndVerifyH5Connection).not.toHaveBeenCalled()
 })
 
 it('aligns its card shell and heading with the V6C RemoteAccessGate glass dialog', () => {

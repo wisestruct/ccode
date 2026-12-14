@@ -653,6 +653,54 @@ describe('h5AccessPolicy', () => {
     })).toBe(false)
   })
 
+  test('upgrades only same-origin browser requests with administrator credentials to web-admin', () => {
+    const context = { ...remoteContext, remoteDesktopAuthorized: true }
+    for (const pathname of ['/api/status', '/local-file/tmp/file.txt', '/preview-fs/session/file.txt']) {
+      const url = `http://192.168.0.20:3456${pathname}`
+      expect(classifyH5Request(req(url, {
+        headers: { Origin: 'http://192.168.0.20:3456', 'User-Agent': 'not-a-browser' },
+      }), new URL(url), context)).toBe('web-admin')
+      expect(classifyH5Request(req(url, {
+        headers: { Referer: 'http://192.168.0.20:3456/', 'Sec-Fetch-Site': 'same-origin' },
+      }), new URL(url), context)).toBe('web-admin')
+      expect(classifyH5Request(req(url), new URL(url), context)).toBe('remote-desktop')
+      expect(classifyH5Request(req(url, {
+        headers: { Referer: 'http://192.168.0.20:3456/', 'Sec-Fetch-Site': 'cross-site' },
+      }), new URL(url), context)).toBe('remote-desktop')
+      expect(classifyH5Request(req(url, {
+        headers: { Origin: 'https://attacker.example', Referer: 'http://192.168.0.20:3456/', 'Sec-Fetch-Site': 'same-origin' },
+      }), new URL(url), context)).toBe('remote-desktop')
+    }
+  })
+
+  test('prioritizes the desktop process credential, then web administrator evidence, over loopback trust', () => {
+    const context = {
+      ...remoteContext,
+      clientAddress: '127.0.0.1',
+      localAccessAuthorized: false,
+      remoteDesktopAuthorized: true,
+    }
+    const processContext = { ...context, localAccessAuthorized: true }
+    for (const pathname of ['/api/status', '/local-file/tmp/file.txt', '/preview-fs/session/file.txt']) {
+      const url = `http://127.0.0.1:3456${pathname}`
+      expect(classifyH5Request(req(url, {
+        headers: { Origin: 'http://127.0.0.1:3456', 'Sec-Fetch-Site': 'same-origin' },
+      }), new URL(url), processContext)).toBe('local-trusted')
+      for (const headers of [
+        { Origin: 'http://127.0.0.1:3456', 'Sec-Fetch-Site': 'same-origin' },
+        { Referer: 'http://127.0.0.1:3456/', 'Sec-Fetch-Site': 'same-origin' },
+      ]) {
+        expect(classifyH5Request(req(url, { headers }), new URL(url), context)).toBe('web-admin')
+      }
+      expect(classifyH5Request(req(url), new URL(url), context)).toBe('remote-desktop')
+      expect(classifyH5Request(req(url), new URL(url), {
+        ...context,
+        remoteDesktopAuthorized: false,
+      })).toBe('local-trusted')
+    }
+    expect(classifyH5Request(req('http://127.0.0.1:3456/api/status'), new URL('http://127.0.0.1:3456/api/status'), processContext)).toBe('local-trusted')
+  })
+
   test('classifies authenticated remote desktop /preview-fs and /local-file requests as remote-desktop regardless of H5 state', () => {
     const remoteDesktopContext = {
       ...remoteContext,

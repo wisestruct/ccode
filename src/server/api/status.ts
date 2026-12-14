@@ -2,6 +2,7 @@
  * Status REST API
  *
  * GET /api/status              — 健康检查
+ * POST /api/status             — 同源 Web 管理员验证
  * GET /api/status/diagnostics  — 系统诊断信息
  * GET /api/status/usage        — Token 用量（当前会话累计）
  * GET /api/status/user         — 用户信息
@@ -53,11 +54,11 @@ export async function handleStatusApi(
   requestKind: H5RequestKind = 'local-trusted',
 ): Promise<Response> {
   try {
-    if (req.method !== 'GET') {
+    const sub = segments[2] // 'diagnostics' | 'usage' | 'user' | undefined
+    const webAdminVerification = req.method === 'POST' && sub === undefined && requestKind === 'web-admin'
+    if (req.method !== 'GET' && !webAdminVerification) {
       throw new ApiError(405, `Method ${req.method} not allowed`, 'METHOD_NOT_ALLOWED')
     }
-
-    const sub = segments[2] // 'diagnostics' | 'usage' | 'user' | undefined
 
     switch (sub) {
       case undefined:

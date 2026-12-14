@@ -110,6 +110,44 @@ describe('remote standalone server mode & remote-desktop authorization', () => {
     expect(statusBody.serverMode).toBe('remote')
     expect(statusBody.authKind).toBe('remote-desktop')
     expect(statusBody.capabilities.remoteAdmin).toBe(true)
+
+    const webAdminHeaders = {
+      Authorization: `Bearer ${bootstrap.token}`,
+      Origin: baseUrl,
+      'Sec-Fetch-Site': 'same-origin',
+      'X-Forwarded-For': '203.0.113.20',
+    }
+    const webStatusRes = await fetch(`${baseUrl}/api/status`, { headers: webAdminHeaders })
+    expect(webStatusRes.status).toBe(200)
+    expect((await webStatusRes.json() as { authKind: string }).authKind).toBe('web-admin')
+
+    const webRefererRes = await fetch(`${baseUrl}/api/status`, {
+      headers: {
+        Authorization: `Bearer ${bootstrap.token}`,
+        Referer: `${baseUrl}/`,
+        'Sec-Fetch-Site': 'same-origin',
+      },
+    })
+    expect((await webRefererRes.json() as { authKind: string }).authKind).toBe('web-admin')
+
+    const crossSiteRes = await fetch(`${baseUrl}/api/status`, {
+      headers: { ...webAdminHeaders, Origin: 'https://attacker.example' },
+    })
+    expect((await crossSiteRes.json() as { authKind: string }).authKind).toBe('remote-desktop')
+
+    const cliRes = await fetch(`${baseUrl}/api/status`, {
+      headers: { Authorization: `Bearer ${bootstrap.token}` },
+    })
+    expect((await cliRes.json() as { authKind: string }).authKind).toBe('remote-desktop')
+
+    const sampleFile = path.join(workspaceDir, 'web-admin-preview.txt')
+    await fs.writeFile(sampleFile, 'web-admin-preview', 'utf8')
+    const realSampleFile = await fs.realpath(sampleFile)
+    const previewRes = await fetch(`${baseUrl}/local-file/${realSampleFile.replace(/^\/+/, '')}`, {
+      headers: webAdminHeaders,
+    })
+    expect(previewRes.status).toBe(200)
+    expect(await previewRes.text()).toBe('web-admin-preview')
     expect(statusBody.capabilities.filesystemMkdir).toBe(true)
     const realWorkspace = await fs.realpath(workspaceDir)
     expect(statusBody.workspaceRoots).toContain(realWorkspace)
