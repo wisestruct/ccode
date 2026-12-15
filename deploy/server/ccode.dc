@@ -33,11 +33,24 @@ ARG BUN_ARCHIVE=bun-linux-x64-baseline-1.4.3.tgz
 ARG INSTALL_H5=1
 ARG CN_MIRROR=1
 ARG APT_MIRROR=http://repo.huaweicloud.com
-ARG NPM_REGISTRY=https://registry.npmmirror.com
 
 COPY ./tools/${NODE_ARCHIVE} /tmp/node.tar.xz
 COPY ./tools/${BUN_ARCHIVE} /tmp/bun.tgz
 RUN set -eu; \
+    MIRROR="$APT_MIRROR"; \
+    if [ -z "$MIRROR" ] && [ "$CN_MIRROR" = "1" ]; then \
+      MIRROR="https://mirrors.aliyun.com"; \
+    fi; \
+    if [ -n "$MIRROR" ]; then \
+      MIRROR="${MIRROR%/}"; \
+      echo 'ccode-builder: applying configured APT mirror'; \
+      for f in /etc/apt/sources.list /etc/apt/sources.list.d/ubuntu.sources; do \
+        if [ -f "$f" ]; then \
+          sed -i "s|http://archive.ubuntu.com|${MIRROR}|g; s|http://security.ubuntu.com|${MIRROR}|g; s|https://archive.ubuntu.com|${MIRROR}|g; s|https://security.ubuntu.com|${MIRROR}|g" "$f"; \
+        fi; \
+      done; \
+    fi; \
+    export DEBIAN_FRONTEND=noninteractive; \
     apt-get update; \
     apt-get install -y --no-install-recommends \
       ca-certificates git python3 build-essential xz-utils; \
@@ -49,22 +62,30 @@ RUN set -eu; \
 
 
 WORKDIR /app
+ARG NPM_REGISTRY=https://repo.huaweicloud.com/repository/npm
+COPY --chmod=0755 <<'INSTALL' /usr/local/bin/install-deps
+#!/bin/sh
+set -eu
+registry=${NPM_REGISTRY%/}
+sed -i "s|https://registry\.npmmirror\.com/|$registry/|g" bun.lock
+exec bun install --frozen-lockfile --network-concurrency=32 --verbose --registry="$registry/"
+INSTALL
 
 COPY --from=ccode package.json bun.lock ./
 RUN --mount=type=cache,id=ccode-bun,target=/root/.bun/install/cache \
-    bun install --frozen-lockfile --network-concurrency=32 --verbose --registry="$NPM_REGISTRY"
+    install-deps
 
 COPY --from=ccode adapters/package.json adapters/bun.lock* ./adapters/
 RUN --mount=type=cache,id=ccode-bun,target=/root/.bun/install/cache \
-    cd adapters && bun install --frozen-lockfile --network-concurrency=32 --verbose --registry="$NPM_REGISTRY"
+    cd adapters && install-deps
 
 COPY --from=ccode mobile/package.json mobile/bun.lock* ./mobile/
 COPY --from=ccode mobile/patches ./mobile/patches/
 COPY --from=ccode desktop/package.json desktop/bun.lock* ./desktop/
 RUN --mount=type=cache,id=ccode-bun,target=/root/.bun/install/cache \
     if [ "$INSTALL_H5" = "1" ]; then \
-      (cd mobile && bun install --frozen-lockfile --network-concurrency=32 --verbose --registry="$NPM_REGISTRY") && \
-      (cd desktop && bun install --frozen-lockfile --network-concurrency=32 --verbose --registry="$NPM_REGISTRY"); \
+      (cd mobile && install-deps) && \
+      (cd desktop && install-deps); \
     fi
 
 COPY --from=ccode --exclude=deploy/server/root --exclude=deploy/server/tools . .
@@ -105,8 +126,10 @@ COPY ./localtime /etc/localtime
 RUN echo "Asia/Shanghai" > /etc/timezone
 
 ARG DESKTOP_BACKEND=nomachine
+ARG NVIDIA_DRIVER_VERSION=580.95.05
 ENV CCODE_DESKTOP_BACKEND=${DESKTOP_BACKEND} \
     NVIDIA_DRIVER_CAPABILITIES=compute,utility,graphics,display,video \
+    GDESK_NVIDIA_DRIVER_VERSION=${NVIDIA_DRIVER_VERSION} \
     GDESK_DISPLAY_BACKEND=auto GDESK_GPU_INDEX=0
 COPY ./scripts/ /root/app/scripts
 COPY --from=ccode --chmod=0755 deploy/server/gdesk0.sh /usr/local/bin/gdesk0.sh

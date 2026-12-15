@@ -1,3 +1,6 @@
+# GNOTES:
+docker exec ccode claude-haha server token create --name web-browser
+
 # cc-haha
 
 <p align="center">

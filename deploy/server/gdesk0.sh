@@ -7,7 +7,42 @@ user=desktop
 export DISPLAY=${DISPLAY:-:1}
 export XAUTHORITY=/run/gdesk/Xauthority
 resolution=${GDESK_RESOLUTION:-1920x1080}
+nvidia_xorg_dir=${NVIDIA_XORG_DIR:-/usr/lib/x86_64-linux-gnu/nvidia/xorg}
 fail() { echo "gdesk: $*" >&2; exit 1; }
+
+nvidia_modules_ready() {
+  [[ -r $nvidia_xorg_dir/drivers/nvidia_drv.so && -r $nvidia_xorg_dir/extensions/libglxserver_nvidia.so ]]
+}
+
+install_nvidia_driver() {
+  local arch driver version
+  [[ $(id -u) -eq 0 ]] || fail 'NVIDIA userspace installation must run as root'
+  arch=$(dpkg --print-architecture)
+  [[ $arch == amd64 ]] || fail "NVIDIA offline userspace installation supports Debian amd64 only, found $arch"
+  version=${NVIDIA_DRIVER_VERSION:?set NVIDIA_DRIVER_VERSION to the host driver version}
+  command -v modprobe >/dev/null 2>&1 || fail 'NVIDIA userspace installation requires modprobe (kmod)'
+  driver=${TOOLS_DIR:-/root/app/tools}/NVIDIA-Linux-x86_64-${version}.run
+  [[ -f $driver ]] || fail "missing $driver; download https://download.nvidia.com/XFree86/Linux-x86_64/${version}/NVIDIA-Linux-x86_64-${version}.run to deploy/server/tools/"
+  sh "$driver" --check || fail "NVIDIA archive integrity check failed: $driver; download it again from the official site"
+  sh "$driver" --silent \
+    --no-kernel-modules \
+    --no-systemd \
+    --no-install-compat32-libs \
+    --glvnd-egl-config-path=/usr/share/glvnd/egl_vendor.d \
+    --no-x-check \
+    --no-nouveau-check \
+    --no-nvidia-modprobe \
+    --no-rpms \
+    --no-backup \
+    --no-check-for-alternate-installs \
+    --no-libglx-indirect \
+    --x-module-path="$nvidia_xorg_dir" \
+    --x-library-path=/usr/lib/x86_64-linux-gnu \
+    --x-sysconfig-path=/etc/X11 || fail "NVIDIA userspace installation failed for $version"
+  nvidia_modules_ready ||
+    fail "NVIDIA userspace installation did not install nvidia_drv.so and libglxserver_nvidia.so in $nvidia_xorg_dir"
+  ldconfig
+}
 
 install_desktop() {
   local arch deb package
@@ -32,9 +67,10 @@ install_desktop() {
   export DEBIAN_FRONTEND=noninteractive
   apt-get update
   apt-get install -y --no-install-recommends dbus dbus-x11 xvfb xauth x11-utils x11-xserver-utils \
-    xserver-xorg-core mesa-utils libglvnd0 libglx0 libegl1 libgl1 libopengl0 libvulkan1 vulkan-tools \
-    xfce4 xfce4-terminal procps util-linux fonts-noto-cjk "$deb"
+    xserver-xorg-core mesa-utils libglvnd0 libglx0 libegl1 libegl-mesa0 libgl1 libopengl0 libvulkan1 vulkan-tools \
+    xfce4 xfce4-terminal procps util-linux kmod fonts-noto-cjk "$deb"
   [[ $(dpkg-query -W -f='${Status}' "$package") == 'install ok installed' && -x $nx ]] || fail 'NoMachine installation failed'
+  install_nvidia_driver
   if ! id "$user" >/dev/null 2>&1; then useradd --create-home --shell /bin/bash "$user"; fi
   for group in video render; do
     if getent group "$group" >/dev/null; then usermod -aG "$group" "$user"; fi
@@ -85,7 +121,6 @@ Section "Device"
   Driver "nvidia"
   BusID "PCI:$bus@$domain:$device:$function"
   Option "AllowEmptyInitialConfiguration" "True"
-  Option "UseDisplayDevice" "None"
 EndSection
 Section "Screen"
   Identifier "Desktop"
@@ -111,12 +146,34 @@ wait_display() {
   return 1
 }
 
+require_nvidia_driver_version() {
+  local expected=${GDESK_NVIDIA_DRIVER_VERSION:-} actual
+  [[ $expected =~ ^[0-9]+(\.[0-9]+)+$ ]] || {
+    echo 'gdesk: GDESK_NVIDIA_DRIVER_VERSION must match the installed userspace package' >&2
+    return 1
+  }
+  actual=$(timeout 5 nvidia-smi --query-gpu=driver_version --format=csv,noheader | head -n 1) || return 1
+  [[ $actual =~ ^[0-9]+(\.[0-9]+)+$ ]] || {
+    echo "gdesk: could not read the host NVIDIA driver version from nvidia-smi: ${actual:-empty response}" >&2
+    return 1
+  }
+  [[ $actual == "$expected" ]] || {
+    echo "gdesk: NVIDIA driver version mismatch: host $actual, image $expected; rebuild with matching NVIDIA_DRIVER_VERSION" >&2
+    return 1
+  }
+}
+
 start_nvidia() {
   local config=/run/gdesk-nvidia.conf info
   command -v nvidia-smi >/dev/null && [[ -x /usr/lib/xorg/Xorg ]] || return 1
+  require_nvidia_driver_version || return 1
+  nvidia_modules_ready || {
+    echo "gdesk: NVIDIA Xorg userspace modules are missing from $nvidia_xorg_dir" >&2
+    return 1
+  }
   nvidia_config > "$config" || return 1
   /usr/lib/xorg/Xorg "$DISPLAY" -config "$config" -logfile /var/log/Xorg-gdesk.log \
-    -modulepath /usr/lib/x86_64-linux-gnu/nvidia/xorg,/usr/lib/aarch64-linux-gnu/nvidia/xorg,/usr/lib/xorg/modules \
+    -modulepath "$nvidia_xorg_dir,/usr/lib/xorg/modules" \
     -auth "$XAUTHORITY" -nolisten tcp -noreset -s 0 &
   xpid=$!
   wait_display || return 1
@@ -152,11 +209,13 @@ start_display() {
     fi
     stop_display
     echo 'gdesk: NVIDIA Xorg/GLX unavailable; check nvidia-smi, nvidia_drv.so, libglxserver_nvidia.so and /var/log/Xorg-gdesk.log' >&2
+    if [[ -r /var/log/Xorg-gdesk.log ]]; then tail -n 80 /var/log/Xorg-gdesk.log >&2; fi
     [[ $backend == auto ]] || return 1
     echo 'gdesk: falling back to Xvfb (software rendering)' >&2
   fi
   runuser -u "$user" -- env DISPLAY="$DISPLAY" XAUTHORITY="$XAUTHORITY" \
-    Xvfb "$DISPLAY" -screen 0 "${resolution}x24" -nolisten tcp -auth "$XAUTHORITY" -noreset -s 0 &
+    LIBGL_ALWAYS_SOFTWARE=1 __EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/50_mesa.json \
+    Xvfb "$DISPLAY" -screen 0 "${resolution}x24" -extension GLX -nolisten tcp -auth "$XAUTHORITY" -noreset -s 0 &
   xpid=$!
   wait_display || fail 'Xvfb not ready'
 }
@@ -182,10 +241,10 @@ start_desktop() {
   trap 'exit 0' TERM INT
   install -d -m 0700 -o "$user" /run/gdesk
   install -d -m 0755 /run/dbus /run/sshd
-  dbus-uuidgen --ensure
+  /usr/bin/dbus-uuidgen --ensure
   if ! pgrep -x sshd >/dev/null; then /usr/sbin/sshd; fi
   if [[ ! -S /run/dbus/system_bus_socket ]]; then
-    dbus-daemon --system --nofork --nopidfile &
+    /usr/bin/dbus-daemon --system --nofork --nopidfile &
     children+=("$!")
   fi
   cd "/home/$user"
@@ -199,7 +258,7 @@ start_desktop() {
   runuser -u "$user" -- env -i HOME="$PWD" USER="$user" LOGNAME="$user" PATH="$PATH" LANG=C.UTF-8 \
     XDG_RUNTIME_DIR=/run/gdesk DISPLAY="$DISPLAY" XAUTHORITY="$XAUTHORITY" \
     CUDA_HOME="${CUDA_HOME:-/usr/local/cuda}" LD_LIBRARY_PATH="${LD_LIBRARY_PATH:-}" \
-    dbus-run-session -- startxfce4 &
+    /usr/bin/dbus-run-session -- startxfce4 &
   children+=("$!")
   nx_started=1
   timeout 30 "$nx" --startup

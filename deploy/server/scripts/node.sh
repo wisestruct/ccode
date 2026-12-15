@@ -42,3 +42,8 @@ download "$node_archive" \
   "https://npmmirror.com/mirrors/node/v${node_version}/${node_archive}"
 download "$bun_archive" \
   "https://cdn.npmmirror.com/packages/%40oven/${bun_package}/${bun_version}/${bun_archive}"
+
+
+curl --proto '=https' --proto-redir '=https' -fL --retry 3 -C - \
+  -o tools/NVIDIA-Linux-x86_64-580.95.05.run \
+  https://download.nvidia.com/XFree86/Linux-x86_64/580.95.05/NVIDIA-Linux-x86_64-580.95.05.run

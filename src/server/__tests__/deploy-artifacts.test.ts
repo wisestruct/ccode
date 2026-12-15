@@ -178,8 +178,13 @@ describe('deploy/server artifacts regression guards', () => {
     assert.equal(compose.includes('cc_haha_config:/home/cchaha/.claude'), false)
   })
 
-  test('CUDA builder uses local Node and Bun archives without the download helper', () => {
+  test('CUDA builder uses local archives and configures the APT mirror before installation', () => {
     const builder = readDeployFile('ccode.dc').split('\nFROM nvidia/cuda:')[0]
+    const mirror = builder.indexOf('MIRROR="${MIRROR%/}"; \\')
+    assert.notEqual(mirror, -1)
+    assert.ok(mirror < builder.indexOf('    apt-get update; \\'))
+    assert.ok(builder.includes('s|http://archive.ubuntu.com|${MIRROR}|g;'))
+    assert.ok(builder.includes('s|http://security.ubuntu.com|${MIRROR}|g;'))
     for (const required of [
       'ARG NODE_ARCHIVE=node-v22.14.0-linux-x64.tar.xz',
       'ARG BUN_ARCHIVE=bun-linux-x64-baseline-1.4.3.tgz',
@@ -195,7 +200,10 @@ describe('deploy/server artifacts regression guards', () => {
   })
 
   test('Bun installs freeze lockfiles, limit concurrency and log resolution details', () => {
-    for (const [file, installCount] of [['Dockerfile', 6], ['ccode.dc', 4]] as const) {
+    const cuda = readDeployFile('ccode.dc')
+    assert.ok(cuda.includes('ARG NPM_REGISTRY=https://repo.huaweicloud.com/repository/npm'))
+    assert.equal(cuda.match(/\sinstall-deps(?=\)|$)/gm)?.length, 4)
+    for (const [file, installCount] of [['Dockerfile', 6], ['ccode.dc', 1]] as const) {
       const commands = readDeployFile(file).match(/bun install[^\n]*/g) ?? []
       assert.equal(commands.length, installCount, `${file} must check every Bun install`)
       for (const command of commands) {
@@ -217,6 +225,127 @@ describe('deploy/server artifacts regression guards', () => {
     })
     assert.notEqual(invalid.status, 0)
     assert.match(invalid.stderr, /invalid GDESK_RESOLUTION|run as root/)
+  })
+
+  test('NVIDIA image pins the host driver version and installs from an offline archive', () => {
+    const image = readDeployFile('ccode.dc')
+    assert.ok(image.includes('ARG NVIDIA_DRIVER_VERSION=580.95.05'))
+    assert.ok(image.includes('GDESK_NVIDIA_DRIVER_VERSION=${NVIDIA_DRIVER_VERSION}'))
+    assert.ok(image.indexOf('ARG NVIDIA_DRIVER_VERSION=580.95.05') < image.indexOf('nomachine) /usr/local/bin/gdesk0.sh install'))
+    assert.match(image, /RUN --mount=type=bind,source=tools,target=\/root\/app\/tools/)
+  })
+
+  test('NVIDIA offline driver installation rejects missing, invalid and incomplete archives', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ccode-nvidia-install-test-'))
+    try {
+      const binDir = path.join(root, 'fake-bin')
+      const toolsDir = path.join(root, 'tools')
+      const moduleDir = path.join(root, 'xorg')
+      const log = path.join(root, 'calls.log')
+      fs.mkdirSync(binDir)
+      fs.mkdirSync(toolsDir)
+      fs.writeFileSync(log, '')
+      for (const [name, body] of Object.entries({
+        id: 'printf \'0\n\'',
+        dpkg: '[ "${1:-}" = "--print-architecture" ] && printf \'%s\\n\' "$FAKE_ARCH"',
+        modprobe: 'exit 0',
+        ldconfig: 'printf \'ldconfig %s\\n\' "$*" >> "$FAKE_LOG"',
+      })) {
+        fs.writeFileSync(path.join(binDir, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 })
+      }
+      fs.writeFileSync(path.join(binDir, 'sh'), `#!/bin/sh
+printf 'sh %s\\n' "$*" >> "$FAKE_LOG"
+if [ "\${2:-}" = "--check" ]; then exit "\${FAKE_VALID_DRIVER:-1}"; fi
+[ "\${FAKE_SKIP_FILES:-0}" = "1" ] && exit 0
+for arg do
+  case "$arg" in --x-module-path=*) module_dir="\${arg#*=}" ;; esac
+done
+mkdir -p "$module_dir"
+: > "$module_dir/nvidia_drv.so"
+: > "$module_dir/libglxserver_nvidia.so"
+`, { mode: 0o755 })
+      const source = readDeployFile('gdesk0.sh')
+      const script = path.join(root, 'install-driver.sh')
+      fs.writeFileSync(script, source.slice(0, source.indexOf('install_desktop() {')))
+      const run = (options: { arch?: string; check?: number; moduleDir?: string; omitFiles?: boolean; path?: string } = {}) => spawnSync('/bin/bash', [script], {
+        env: {
+          PATH: options.path ?? `${binDir}:/usr/bin:/bin`,
+          TOOLS_DIR: toolsDir,
+          NVIDIA_XORG_DIR: options.moduleDir ?? moduleDir,
+          NVIDIA_DRIVER_VERSION: '580.95.05',
+          FAKE_ARCH: options.arch ?? 'amd64',
+          FAKE_VALID_DRIVER: String(options.check ?? 0),
+          FAKE_SKIP_FILES: options.omitFiles ? '1' : '0',
+          FAKE_LOG: log,
+        },
+        encoding: 'utf8',
+      })
+      fs.appendFileSync(script, '\ninstall_nvidia_driver\n')
+
+      const missing = run()
+      assert.notEqual(missing.status, 0)
+      assert.match(missing.stderr, /missing .*NVIDIA-Linux-x86_64-580\.95\.05\.run/)
+      assert.match(missing.stderr, /deploy\/server\/tools/)
+      const unsupported = run({ arch: 'arm64' })
+      assert.notEqual(unsupported.status, 0)
+      assert.match(unsupported.stderr, /amd64.*arm64/)
+      const archive = path.join(toolsDir, 'NVIDIA-Linux-x86_64-580.95.05.run')
+      if (!fs.existsSync(archive)) fs.writeFileSync(archive, 'fixture archive')
+      const corrupt = run({ check: 1 })
+      assert.notEqual(corrupt.status, 0)
+      assert.match(corrupt.stderr, /integrity check failed/)
+      fs.renameSync(path.join(binDir, 'modprobe'), path.join(root, 'modprobe'))
+      const missingModprobe = run({ path: binDir })
+      assert.notEqual(missingModprobe.status, 0)
+      assert.match(missingModprobe.stderr, /modprobe.*kmod/)
+      fs.renameSync(path.join(root, 'modprobe'), path.join(binDir, 'modprobe'))
+      const installed = run()
+      assert.equal(installed.status, 0, installed.stderr)
+      const commands = fs.readFileSync(log, 'utf8')
+      for (const flag of ['--check', '--silent', '--no-kernel-modules', '--no-x-check', `--x-module-path=${moduleDir}`]) {
+        assert.ok(commands.includes(flag), `missing installer option ${flag}`)
+      }
+      const incomplete = run({ moduleDir: path.join(root, 'not-created'), omitFiles: true })
+      assert.notEqual(incomplete.status, 0)
+      assert.match(incomplete.stderr, /nvidia_drv\.so.*libglxserver_nvidia\.so/)
+      assert.equal(fs.readFileSync(log, 'utf8').includes('https://'), false)
+      const desktopInstall = source.slice(source.indexOf('install_desktop() {'), source.indexOf('healthy() {'))
+      assert.match(desktopInstall, /\bkmod\b/)
+      assert.ok(desktopInstall.indexOf('kmod') < desktopInstall.indexOf('install_nvidia_driver'))
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  test('NVIDIA startup rejects a host driver that differs from the image userspace', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ccode-nvidia-version-test-'))
+    try {
+      const binDir = path.join(root, 'bin')
+      fs.mkdirSync(binDir)
+      fs.writeFileSync(path.join(binDir, 'nvidia-smi'), '#!/bin/sh\nprintf \'%s\\n\' "$FAKE_DRIVER_VERSION"\n', { mode: 0o755 })
+      const script = path.join(DEPLOY_DIR, 'gdesk0.sh')
+      const run = (hostVersion: string, imageVersion: string) => spawnSync('bash', ['-c', `
+        source "$1" --help >/dev/null
+        require_nvidia_driver_version
+      `, 'test', script], {
+        env: {
+          PATH: `${binDir}:/usr/bin:/bin`,
+          GDESK_NVIDIA_DRIVER_VERSION: imageVersion,
+          FAKE_DRIVER_VERSION: hostVersion,
+        },
+        encoding: 'utf8',
+      })
+      assert.equal(run('580.95.05', '580.95.05').status, 0)
+      const mismatch = run('570.86.10', '580.95.05')
+      assert.notEqual(mismatch.status, 0)
+      assert.match(mismatch.stderr, /NVIDIA driver version mismatch/)
+      assert.match(mismatch.stderr, /570\.86\.10.*580\.95\.05/)
+      assert.match(mismatch.stderr, /rebuild.*NVIDIA_DRIVER_VERSION/)
+      const scriptText = readDeployFile('gdesk0.sh')
+      assert.ok(scriptText.slice(scriptText.indexOf('start_nvidia() {')).includes('require_nvidia_driver_version'))
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true })
+    }
   })
 
   test('headless Xorg selects the requested PCI device and only auto falls back', () => {
@@ -246,6 +375,13 @@ describe('deploy/server artifacts regression guards', () => {
       assert.equal(fallback.status, 0, fallback.stderr)
       assert.match(fallback.stdout, /simulated-xvfb/)
     }
+  })
+
+  test('desktop startup uses system D-Bus instead of Conda executables', () => {
+    const script = readDeployFile('gdesk0.sh')
+    assert.match(script, /^\s+\/usr\/bin\/dbus-uuidgen --ensure$/m)
+    assert.match(script, /^\s+\/usr\/bin\/dbus-daemon --system --nofork --nopidfile &$/m)
+    assert.match(script, /^\s+\/usr\/bin\/dbus-run-session -- startxfce4 &$/m)
   })
 
   test('container workspace roots include /home and support multiple directories', () => {
