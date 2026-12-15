@@ -194,6 +194,18 @@ describe('deploy/server artifacts regression guards', () => {
     assert.equal(builder.includes('aria2'), false)
   })
 
+  test('Bun installs freeze lockfiles, limit concurrency and log resolution details', () => {
+    for (const [file, installCount] of [['Dockerfile', 6], ['ccode.dc', 4]] as const) {
+      const commands = readDeployFile(file).match(/bun install[^\n]*/g) ?? []
+      assert.equal(commands.length, installCount, `${file} must check every Bun install`)
+      for (const command of commands) {
+        for (const option of ['--frozen-lockfile', '--network-concurrency=32', '--verbose']) {
+          assert.ok(command.includes(option), `${file}: ${command} must include ${option}`)
+        }
+      }
+    }
+  })
+
   test('CUDA desktop supports NoMachine without running the installer at startup', () => {
     const image = readDeployFile('ccode.dc')
     const script = path.join(DEPLOY_DIR, 'gdesk0.sh')
