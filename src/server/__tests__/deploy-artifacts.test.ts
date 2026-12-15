@@ -260,9 +260,10 @@ if [ "\${2:-}" = "--check" ]; then exit "\${FAKE_VALID_DRIVER:-1}"; fi
 for arg do
   case "$arg" in --x-module-path=*) module_dir="\${arg#*=}" ;; esac
 done
-mkdir -p "$module_dir"
-: > "$module_dir/nvidia_drv.so"
-: > "$module_dir/libglxserver_nvidia.so"
+mkdir -p "$module_dir/drivers" "$module_dir/extensions"
+: > "$module_dir/drivers/nvidia_drv.so"
+: > "$module_dir/extensions/libglxserver_nvidia.so.$NVIDIA_DRIVER_VERSION"
+ln -sf "libglxserver_nvidia.so.$NVIDIA_DRIVER_VERSION" "$module_dir/extensions/libglxserver_nvidia.so"
 `, { mode: 0o755 })
       const source = readDeployFile('gdesk0.sh')
       const script = path.join(root, 'install-driver.sh')
@@ -302,7 +303,11 @@ mkdir -p "$module_dir"
       const installed = run()
       assert.equal(installed.status, 0, installed.stderr)
       const commands = fs.readFileSync(log, 'utf8')
-      for (const flag of ['--check', '--silent', '--no-kernel-modules', '--no-x-check', `--x-module-path=${moduleDir}`]) {
+      for (const flag of [
+        '--check', '--silent', '--no-kernel-modules', '--no-x-check', '--no-systemd',
+        '--no-install-compat32-libs', '--glvnd-egl-config-path=/usr/share/glvnd/egl_vendor.d',
+        `--x-module-path=${moduleDir}`,
+      ]) {
         assert.ok(commands.includes(flag), `missing installer option ${flag}`)
       }
       const incomplete = run({ moduleDir: path.join(root, 'not-created'), omitFiles: true })
@@ -354,7 +359,7 @@ mkdir -p "$module_dir"
       source "$1" --help >/dev/null
       timeout() { [[ "$3" == -i && "$4" == 2 ]] && printf '00000001:AF:0A.0\\n'; }
       start_nvidia() { return 1; }
-      runuser() { echo simulated-xvfb; }
+      runuser() { echo simulated-xvfb "$@"; }
       wait_display() { wait "$xpid"; }
       ${command}
     `, 'test', script], { encoding: 'utf8', env: {
@@ -364,6 +369,8 @@ mkdir -p "$module_dir"
     assert.equal(config.status, 0, config.stderr)
     assert.match(config.stdout, /BusID "PCI:175@1:10:0"/)
     assert.match(config.stdout, /Virtual 2560 1440/)
+    assert.doesNotMatch(config.stdout, /UseDisplayDevice/)
+    assert.match(config.stdout, /AllowEmptyInitialConfiguration/)
     const glx = 'direct rendering: Yes\nOpenGL vendor string: NVIDIA Corporation\nOpenGL renderer string: '
     assert.equal(run('nvidia', `is_nvidia_renderer '${glx}llvmpipe'`).status, 1)
     assert.equal(run('nvidia', `is_nvidia_renderer '${glx}NVIDIA RTX'`).status, 0)
@@ -374,6 +381,9 @@ mkdir -p "$module_dir"
       const fallback = run(mode, 'start_display')
       assert.equal(fallback.status, 0, fallback.stderr)
       assert.match(fallback.stdout, /simulated-xvfb/)
+      assert.match(fallback.stdout, /LIBGL_ALWAYS_SOFTWARE=1/)
+      assert.match(fallback.stdout, /__EGL_VENDOR_LIBRARY_FILENAMES=\S+50_mesa\.json/)
+      assert.match(fallback.stdout, /Xvfb .* -extension GLX/)
     }
   })
 
