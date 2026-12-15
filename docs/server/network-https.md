@@ -9,9 +9,9 @@ order: 3
 
 当你把 cc-haha 跑在公网云服务器或家里的 Mac mini 上时，管理员令牌（`cch_srv_...`）和同步过去的模型 API Key 都具备极高权限。
 
-:::danger 为什么不要长期裸用 `http://公网IP:3456`？
+:::danger 为什么不要长期裸用 `http://公网IP:6060`？
 1. **令牌与密钥明文裸奔**：普通 `http://` 流量在运营商、公司路由器或咖啡馆 Wi-Fi 节点上未经加密，管理员令牌、模型 API Key 和代码对话内容都有泄露风险。
-2. **端口暴露面大**：把 `3456` 对全网开放容易被自动化扫描器持续探测。
+2. **端口暴露面大**：把 `6060` 对全网开放容易被自动化扫描器持续探测。
 
 因此，除了同一家庭 / 办公室可信局域网和 Tailscale / WireGuard 加密私网外，公网访问请务必选用下面三种加密方案之一。
 :::
@@ -30,7 +30,7 @@ Cloudflare Tunnel 由服务器主动向 Cloudflare 建立一条加密出站隧�
 
 :::info 与「手机连接」内置网关的区别
 cc-haha 的 **设置 → 手机连接** 内置的 Cloudflare 隧道指向受限手机网关（本机端口 `17463`），会主动拦截桌面端管理接口，**不能直接拿手机连接出来的地址给笔记本桌面端用**。
-桌面端远程连接必须把 Cloudflare Tunnel 指向主服务端口（独立服务端 `3456`，或 Mac mini 共享模式内置的桌面主机隧道）。
+桌面端远程连接必须把 Cloudflare Tunnel 指向主服务端口（独立服务端 `6060`，或 Mac mini 共享模式内置的桌面主机隧道）。
 :::
 
 ### 方式 A：Quick Tunnel（零账号、30 秒试玩）
@@ -41,7 +41,7 @@ cc-haha 的 **设置 → 手机连接** 内置的 Cloudflare 隧道指向受限�
 - **Linux 宿主机一键脚本用户**：安装 [cloudflared](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/) 后执行：
 
 ```bash
-cloudflared tunnel --no-autoupdate --protocol http2 --url http://127.0.0.1:3456
+cloudflared tunnel --no-autoupdate --protocol http2 --url http://127.0.0.1:6060
 ```
 
 - **Mac mini 桌面共享模式用户**：直接在 **设置 → 服务端连接 → 共享本机给其他设备** 中开启内置的 Cloudflare 公网隧道，无需手动装命令行。
@@ -62,7 +62,7 @@ claude-haha server pair --public-url https://随机名称.trycloudflare.com
 2. 复制页面给出的 Tunnel Token（`eyJ...` 开头那段，或直接复制整条安装命令）。
 3. 在 **Public Hostname** 添加一条路由：
    - **Subdomain / Domain**：填入你的域名，如 `code.example.com`。
-   - **Service**：Type 选 `HTTP`，URL 填 `127.0.0.1:3456`（Docker `--profile tunnel` 下填 `claude:3456`）。
+   - **Service**：Type 选 `HTTP`，URL 填 `127.0.0.1:6060`（Docker `--profile tunnel` 下填 `ccode:6060`）。
 4. 启动隧道：
    - **Docker 用户**：在 `deploy/server/.env` 中写入 `CF_TUNNEL_TOKEN=<你的Token>` 和 `CC_HAHA_PUBLIC_URL=https://code.example.com`，再执行：
      ```bash
@@ -72,7 +72,7 @@ claude-haha server pair --public-url https://随机名称.trycloudflare.com
      ```bash
      cloudflared tunnel --no-autoupdate --protocol http2 run --token <你的Token>
      ```
-5. 把服务端监听收口到 `127.0.0.1:3456`，并生成配对串 `claude-haha server pair --public-url https://code.example.com`。
+5. 把服务端监听收口到 `127.0.0.1:6060`，并生成配对串 `claude-haha server pair --public-url https://code.example.com`。
 
 ### Cloudflare Tunnel 使用限制须知
 
@@ -85,8 +85,8 @@ claude-haha server pair --public-url https://随机名称.trycloudflare.com
 Tailscale 会在你的笔记本和云服务器（或 Mac mini）之间建立点对点加密虚拟局域网（底层 WireGuard），每台设备拿到一个固定的 `100.x.y.z` 私有 IP：
 
 - **不用买域名、不用备案、不用配 SSL 证书**；
-- **云服务器安全组不用开 `3456` 公网端口**，互联网上任何陌生人都扫不到你的服务；
-- **端到端加密**：虽然连接地址写的是 `http://100.x.y.z:3456`，但底层隧道本身就是 WireGuard 强加密，桌面端识别到 `100.64.0.0/10` 网段不会报明文风险警告，且国内走直连 P2P 延迟极低。
+- **云服务器安全组不用开 `6060` 公网端口**，互联网上任何陌生人都扫不到你的服务；
+- **端到端加密**：虽然连接地址写的是 `http://100.x.y.z:6060`，但底层隧道本身就是 WireGuard 强加密，桌面端识别到 `100.64.0.0/10` 网段不会报明文风险警告，且国内走直连 P2P 延迟极低。
 
 ### 4 步完成配置
 
@@ -107,15 +107,15 @@ Tailscale 会在你的笔记本和云服务器（或 Mac mini）之间建立点�
 4. **用 Tailscale 地址生成配对串并连入**：
    ```bash
    # Linux 宿主机
-   cc-haha-server pair --public-url http://100.88.12.34:3456
+   ccode-server pair --public-url http://100.88.12.34:6060
 
    # Docker 容器
-   docker exec -it claude claude-haha server pair --public-url http://100.88.12.34:3456
+   docker exec -it ccode claude-haha server pair --public-url http://100.88.12.34:6060
    ```
    （Mac mini 用户直接在 **设置 → 服务端连接** 里点击切换到自动识别出的 `100.x.y.z` 地址即可。）
 
 :::tip 进一步收紧安全边界
-使用 Tailscale 时，在云控制台安全组完全不要放行 `3456`。如果你希望更彻底，还可以把服务端的监听地址改为 Tailscale 网卡 IP（例如 `--host 100.88.12.34`），彻底杜绝非私网接口访问。
+使用 Tailscale 时，在云控制台安全组完全不要放行 `6060`。如果你希望更彻底，还可以把服务端的监听地址改为 Tailscale 网卡 IP（例如 `--host 100.88.12.34`），彻底杜绝非私网接口访问。
 :::
 
 ## 方案三：自有域名 + Caddy / Nginx 反向代理 HTTPS {#https-proxy}
@@ -126,13 +126,13 @@ Tailscale 会在你的笔记本和云服务器（或 Mac mini）之间建立点�
 使用腾讯云 / 阿里云**中国大陆地域**服务器对外开放 `80` / `443` 端口绑定域名，必须先完成对应云厂商的 **ICP 备案**，否则云厂商会直接拦截 HTTP / HTTPS 流量。若不想备案，请改用上面的 **Tailscale** 或 **Cloudflare Named Tunnel**，或选择中国香港 / 海外地域服务器。
 :::
 
-### 第 1 步：把 cc-haha 服务端锁死在 `127.0.0.1:3456`
+### 第 1 步：把 cc-haha 服务端锁死在 `127.0.0.1:6060`
 
-反向代理跑在同一台服务器上时，让 cc-haha 只监听本机回环地址，防止有人绕过 HTTPS 直接打 `3456` 端口：
+反向代理跑在同一台服务器上时，让 cc-haha 只监听本机回环地址，防止有人绕过 HTTPS 直接打 `6060` 端口：
 
 - **Docker Compose**：在 `deploy/server/.env` 中写入：
   ```env
-  CC_HAHA_BIND=127.0.0.1:3456
+  CC_HAHA_BIND=127.0.0.1:6060
   CC_HAHA_PUBLIC_URL=https://code.example.com
   ```
   然后重建容器：`docker compose -f deploy/server/docker-compose.yml up -d`。
@@ -160,7 +160,7 @@ code.example.com {
         max_size 32MB
     }
 
-    reverse_proxy 127.0.0.1:3456 {
+    reverse_proxy 127.0.0.1:6060 {
         flush_interval -1
     }
 }
@@ -209,7 +209,7 @@ server {
     }
 
     location /ws/ {
-        proxy_pass http://127.0.0.1:3456;
+        proxy_pass http://127.0.0.1:6060;
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection $connection_upgrade;
@@ -222,7 +222,7 @@ server {
     }
 
     location / {
-        proxy_pass http://127.0.0.1:3456;
+        proxy_pass http://127.0.0.1:6060;
         proxy_http_version 1.1;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;

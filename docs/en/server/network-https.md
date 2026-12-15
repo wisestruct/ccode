@@ -9,9 +9,9 @@ order: 3
 
 When cc-haha runs on a public cloud VM or your home Mac mini, both the Server Admin Token (`cch_srv_...`) and any synced provider API keys carry high privileges.
 
-:::danger Why you shouldn't leave `http://<public-ip>:3456` open long-term
+:::danger Why you shouldn't leave `http://<public-ip>:6060` open long-term
 1. **Cleartext tokens and keys**: plain `http://` traffic crosses ISPs, hotel routers, and coffee-shop Wi-Fi unencrypted, exposing your admin token, model API keys, and code sessions.
-2. **Large attack surface**: exposing port `3456` directly to the internet invites continuous automated scanning.
+2. **Large attack surface**: exposing port `6060` directly to the internet invites continuous automated scanning.
 
 Outside a trusted home/office LAN or an encrypted Tailscale / WireGuard mesh, always use one of the three encrypted options below.
 :::
@@ -30,7 +30,7 @@ Cloudflare Tunnel opens an encrypted outbound connection from your server to Clo
 
 :::info Isolated from the Phone Connection gateway
 The Cloudflare tunnel under **Settings → Phone connection** fronts the restricted mobile gateway (local port `17463`), which intentionally blocks Desktop management endpoints. **Never paste a Phone Connection URL into Desktop's Server & Cloud settings.**
-Remote Desktop connections must point Cloudflare Tunnel at the main server port (`3456` on standalone Linux, or the built-in Desktop Host Tunnel on Mac mini).
+Remote Desktop connections must point Cloudflare Tunnel at the main server port (`6060` on standalone Linux, or the built-in Desktop Host Tunnel on Mac mini).
 :::
 
 ### Mode A: Quick Tunnel (No Account, 30-Second Tryout)
@@ -41,7 +41,7 @@ Great for quick testing. No Cloudflare account required, though each restart ass
 - **Linux host install**: install [cloudflared](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/) and run:
 
 ```bash
-cloudflared tunnel --no-autoupdate --protocol http2 --url http://127.0.0.1:3456
+cloudflared tunnel --no-autoupdate --protocol http2 --url http://127.0.0.1:6060
 ```
 
 - **Mac mini Desktop Host Mode**: toggle the built-in **Cloudflare Public Tunnel** directly inside **Settings → Server & Cloud → Share this computer with other devices**.
@@ -60,7 +60,7 @@ With any domain managed on free Cloudflare DNS, you get a permanent HTTPS hostna
 2. Copy the Tunnel Token (starting with `eyJ...`, or the full install command).
 3. Under **Public Hostname**, add a route:
    - **Subdomain / Domain**: e.g. `code.example.com`.
-   - **Service**: Type `HTTP`, URL `127.0.0.1:3456` (or `claude:3456` inside Docker `--profile tunnel`).
+   - **Service**: Type `HTTP`, URL `127.0.0.1:6060` (or `ccode:6060` inside Docker `--profile tunnel`).
 4. Start the tunnel:
    - **Docker**: put `CF_TUNNEL_TOKEN=<your-token>` and `CC_HAHA_PUBLIC_URL=https://code.example.com` in `deploy/server/.env`, then run:
      ```bash
@@ -70,7 +70,7 @@ With any domain managed on free Cloudflare DNS, you get a permanent HTTPS hostna
      ```bash
      cloudflared tunnel --no-autoupdate --protocol http2 run --token <your-token>
      ```
-5. Bind the cc-haha server to `127.0.0.1:3456` and pair with `claude-haha server pair --public-url https://code.example.com`.
+5. Bind the cc-haha server to `127.0.0.1:6060` and pair with `claude-haha server pair --public-url https://code.example.com`.
 
 ### Cloudflare Tunnel limits to keep in mind
 
@@ -83,8 +83,8 @@ With any domain managed on free Cloudflare DNS, you get a permanent HTTPS hostna
 Tailscale builds a peer-to-peer WireGuard mesh between your laptop and your cloud VM (or Mac mini), giving each machine a fixed private `100.x.y.z` IP:
 
 - **No domain, no ICP filing, no TLS certificate maintenance**;
-- **Zero public ports open on port `3456`** — invisible to internet scanners;
-- **End-to-end encrypted**: although the URL reads `http://100.x.y.z:3456`, the WireGuard layer encrypts every packet. Desktop recognizes `100.64.0.0/10` as a private mesh and will not display cleartext public-HTTP warnings.
+- **Zero public ports open on port `6060`** — invisible to internet scanners;
+- **End-to-end encrypted**: although the URL reads `http://100.x.y.z:6060`, the WireGuard layer encrypts every packet. Desktop recognizes `100.64.0.0/10` as a private mesh and will not display cleartext public-HTTP warnings.
 
 ### 4-step setup
 
@@ -103,15 +103,15 @@ Tailscale builds a peer-to-peer WireGuard mesh between your laptop and your clou
 4. **Generate a pairing string with the Tailscale address**:
    ```bash
    # Linux host
-   cc-haha-server pair --public-url http://100.88.12.34:3456
+   ccode-server pair --public-url http://100.88.12.34:6060
 
    # Docker container
-   docker exec -it claude claude-haha server pair --public-url http://100.88.12.34:3456
+   docker exec -it ccode claude-haha server pair --public-url http://100.88.12.34:6060
    ```
    (On Mac mini Host Mode, simply select the auto-detected `100.x.y.z` address in **Settings → Server & Cloud**.)
 
 :::tip Lock the bind address even tighter
-Keep port `3456` closed in your cloud security group. For maximum isolation, bind the server directly to the Tailscale interface IP (for example `--host 100.88.12.34`).
+Keep port `6060` closed in your cloud security group. For maximum isolation, bind the server directly to the Tailscale interface IP (for example `--host 100.88.12.34`).
 :::
 
 ## Option 3: Own Domain + Caddy or Nginx Reverse Proxy HTTPS {#https-proxy}
@@ -122,13 +122,13 @@ Point your domain's DNS A record (for example `code.example.com`) to your cloud 
 Cloud VMs hosted in **Mainland China** regions require an approved ICP filing before binding a domain on ports `80` / `443`. Without an ICP filing, use **Tailscale** or **Cloudflare Named Tunnel**, or host in Hong Kong / an overseas region.
 :::
 
-### Step 1: Lock cc-haha server to `127.0.0.1:3456`
+### Step 1: Lock cc-haha server to `127.0.0.1:6060`
 
-When a reverse proxy runs on the same host, bind cc-haha to loopback so nobody can bypass HTTPS on port `3456`:
+When a reverse proxy runs on the same host, bind cc-haha to loopback so nobody can bypass HTTPS on port `6060`:
 
 - **Docker Compose**: set in `deploy/server/.env`:
   ```env
-  CC_HAHA_BIND=127.0.0.1:3456
+  CC_HAHA_BIND=127.0.0.1:6060
   CC_HAHA_PUBLIC_URL=https://code.example.com
   ```
   Then apply: `docker compose -f deploy/server/docker-compose.yml up -d`.
@@ -156,7 +156,7 @@ code.example.com {
         max_size 32MB
     }
 
-    reverse_proxy 127.0.0.1:3456 {
+    reverse_proxy 127.0.0.1:6060 {
         flush_interval -1
     }
 }
@@ -205,7 +205,7 @@ server {
     }
 
     location /ws/ {
-        proxy_pass http://127.0.0.1:3456;
+        proxy_pass http://127.0.0.1:6060;
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection $connection_upgrade;
@@ -218,7 +218,7 @@ server {
     }
 
     location / {
-        proxy_pass http://127.0.0.1:3456;
+        proxy_pass http://127.0.0.1:6060;
         proxy_http_version 1.1;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;

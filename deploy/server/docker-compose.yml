@@ -7,13 +7,13 @@ services:
       context: ../..
       dockerfile: deploy/server/Dockerfile
       args:
-        BUN_IMAGE: ${BUN_IMAGE:-oven/bun:1.4.3-debian}
+        NODE_ARCHIVE: ${NODE_ARCHIVE:-node-v22.14.0-linux-x64.tar.xz}
+        BUN_ARCHIVE: ${BUN_ARCHIVE:-bun-linux-x64-baseline-1.4.3.tgz}
         APP_VERSION: ${APP_VERSION:-0.9.3-docker}
-        # China mirror defaults for APT, npm and Node; override sources as needed.
+        # China mirror defaults for APT and npm; override sources as needed.
         CN_MIRROR: ${CN_MIRROR:-1}
         APT_MIRROR: ${APT_MIRROR:-http://repo.huaweicloud.com}
         NPM_REGISTRY: ${NPM_REGISTRY:-https://registry.npmmirror.com}
-        NODE_MIRROR: ${NODE_MIRROR:-https://npmmirror.com/mirrors/node}
         # Build the desktop browser UI and mobile H5 bundle into the image.
         # Set INSTALL_H5=0 for a lighter, API-only Server without browser pages.
         INSTALL_H5: ${INSTALL_H5:-1}
@@ -26,13 +26,13 @@ services:
     restart: unless-stopped
     init: true
     ports:
-      # Defaults to 0.0.0.0:3456 so LAN / Tailscale clients can connect immediately.
+      # Defaults to 0.0.0.0:6060 so LAN / Tailscale clients can connect immediately.
       # When fronting with Nginx/Caddy or Cloudflare Tunnel (`--profile tunnel`),
-      # set CC_HAHA_BIND=127.0.0.1:3456 so port 3456 is not exposed publicly.
-      - "${CC_HAHA_BIND:-0.0.0.0:3456}:3456"
+      # set CC_HAHA_BIND=127.0.0.1:6060 so port 6060 is not exposed publicly.
+      - "${CC_HAHA_BIND:-0.0.0.0:6060}:6060"
     environment:
       CC_HAHA_SERVER_MODE: "remote"
-      CC_HAHA_WORKSPACE_ROOTS: "/workspace"
+      CC_HAHA_WORKSPACE_ROOTS: "${CC_HAHA_WORKSPACE_ROOTS:-/works:/home}"
       # Advertised public/domain URL embedded into `cchaha://connect?...` pairing
       # strings (essential on cloud VPS/Docker where container IPs are 172.18.x.x):
       # e.g. CC_HAHA_PUBLIC_URL=https://code.example.com
@@ -43,16 +43,10 @@ services:
       # Points Browser Use to the optional `--profile browser` Chromium sidecar by
       # default. When `--profile browser` is not active, DNS fails fast and Browser
       # Use falls back to local Chromium (if built with INSTALL_CHROMIUM=1).
-      CC_HAHA_CHROME_CDP_URL: "${CC_HAHA_CHROME_CDP_URL:-http://claude-browser:9222}"
-      # Every container start prints a new "docker-web-admin" token in the logs;
-      # only SHA-256 hashes are stored. Anyone with log access can read the token.
-      # Optional additional fixed admin token:
-      # CC_HAHA_SERVER_ADMIN_TOKEN: "replace-with-strong-random-token"
+      CC_HAHA_CHROME_CDP_URL: "${CC_HAHA_CHROME_CDP_URL:-http://ccode-browser:9222}"
+      # First login: docker exec ccode claude-haha server token create --name web-browser
     volumes:
-      - ${CC_HAHA_CONFIG_DIR:-/home/hostfs/xinggui/com/dclaude}:/root/.claude
-      # Note: relative `./workspace` resolves under `deploy/server/workspace`.
-      # Set CC_HAHA_WORKSPACE_DIR=/abs/path/to/projects to mount an existing host
-      # workspace directory. The root container user can write to mounted files.
+      - ${CC_HAHA_CONFIG_DIR:-./config}:/root/.claude
       - ${CC_HAHA_WORKSPACE_DIR:-./works}:/works
 
   # Optional isolated headless Chromium sidecar for remote Browser Use:
@@ -60,7 +54,7 @@ services:
   ccode-browser:
     profiles: ["browser"]
     image: ${CC_HAHA_BROWSER_IMAGE:-chromedp/headless-shell:latest}
-    container_name: browser
+    container_name: ccode-browser
     restart: unless-stopped
     shm_size: "2gb"
     init: true
@@ -72,9 +66,9 @@ services:
 
   # Optional Cloudflare Tunnel sidecar for zero-open-port HTTPS/WSS access:
   # - Quick Tunnel (no CF account, temporary trycloudflare.com URL in container logs):
-  #     CC_HAHA_BIND=127.0.0.1:3456 docker compose -f deploy/server/docker-compose.yml --profile tunnel up -d
+  #     CC_HAHA_BIND=127.0.0.1:6060 docker compose -f deploy/server/docker-compose.yml --profile tunnel up -d
   # - Named Tunnel (fixed custom domain with CF_TUNNEL_TOKEN):
-  #     CC_HAHA_BIND=127.0.0.1:3456 CC_HAHA_PUBLIC_URL=https://code.example.com CF_TUNNEL_TOKEN=<token> \
+  #     CC_HAHA_BIND=127.0.0.1:6060 CC_HAHA_PUBLIC_URL=https://code.example.com CF_TUNNEL_TOKEN=<token> \
   #       docker compose -f deploy/server/docker-compose.yml --profile tunnel up -d
   ccode-tunnel:
     profiles: ["tunnel"]
@@ -91,5 +85,5 @@ services:
         if [ -n "$$CF_TUNNEL_TOKEN" ]; then
           exec cloudflared tunnel --no-autoupdate --protocol http2 run --token "$$CF_TUNNEL_TOKEN"
         else
-          exec cloudflared tunnel --no-autoupdate --protocol http2 --url http://ccode:3456
+          exec cloudflared tunnel --no-autoupdate --protocol http2 --url http://ccode:6060
         fi

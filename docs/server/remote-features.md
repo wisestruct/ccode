@@ -60,7 +60,7 @@ order: 4
 
 ### 1. 在远端准备浏览器
 
-- **Docker Compose 用户**：启动时带上 `--profile browser`，`docker-compose.yml` 会自动拉起隔离的 `claude-browser` 容器，并默认通过 `CC_HAHA_CHROME_CDP_URL=http://claude-browser:9222` 连接（服务端会自动将容器名解析为 IP 以满足 Chromium DevTools 校验），开箱即用。
+- **Docker Compose 用户**：启动时带上 `--profile browser`，`docker-compose.yml` 会自动拉起隔离的 `ccode-browser` 容器，并默认通过 `CC_HAHA_CHROME_CDP_URL=http://ccode-browser:9222` 连接（服务端会自动将容器名解析为 IP 以满足 Chromium DevTools 校验），开箱即用。
 - **Linux 一键脚本用户**：安装时加上 `--with-browser` 会自动安装无头 Chromium 与中文字体包（`fonts-noto-cjk`）；也可以手动安装 Chromium / Google Chrome 后，在 **设置 → Browser Use** 打开开关并启用 **按需自动启动托管 Chrome**。
 - **外部 CDP 容器**：也可在 **设置 → Browser Use → 外部 / Sidecar CDP 地址** 手动填入 `http://<host>:9222` 并点击 **连接 CDP**。
 

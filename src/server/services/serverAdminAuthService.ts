@@ -289,7 +289,7 @@ export class ServerAdminAuthService {
     if (options.serverMode !== 'remote' && isLoopbackHost(options.host)) {
       return { created: false }
     }
-    if (await this.hasConfiguredAuth()) {
+    if (this.env.CC_HAHA_SERVER_AUTO_BOOTSTRAP === '0' || await this.hasConfiguredAuth()) {
       return { created: false }
     }
     const created = await this.createToken('bootstrap')

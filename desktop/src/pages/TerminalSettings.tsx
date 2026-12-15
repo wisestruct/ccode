@@ -125,21 +125,28 @@ export function TerminalSettings({
   const status = runtime.status
   const error = runtime.error
   const shellInfo = runtime.shellInfo
-  const [startupShell, setStartupShell] = useState<DesktopTerminalStartupShell>(desktopTerminal?.startupShell ?? 'system')
-  const [customShellPath, setCustomShellPath] = useState(desktopTerminal?.customShellPath ?? '')
+  const hostPlatform = useServerConnectionStore((state) => state.hostInfo?.platform)
+  const platform = hostPlatform || (typeof navigator !== 'undefined' ? navigator.platform || navigator.userAgent : '')
+  const isWindows = /^win/i.test(platform) || /Windows/i.test(platform)
+  const isLinux = /Linux/i.test(platform)
+  const savedPath = desktopTerminal?.customShellPath ?? ''
+  const compatiblePath = isLinux && !savedPath.trim().startsWith('/') ? '' : savedPath
+  const savedShell = isLinux && !(desktopTerminal?.startupShell === 'custom' && compatiblePath)
+    ? 'system' : desktopTerminal?.startupShell ?? 'system'
+  const [startupShell, setStartupShell] = useState<DesktopTerminalStartupShell>(savedShell)
+  const [customShellPath, setCustomShellPath] = useState(compatiblePath)
   const [preferencesError, setPreferencesError] = useState<string | null>(null)
   const [preferencesSaved, setPreferencesSaved] = useState(false)
   const [preferencesSaving, setPreferencesSaving] = useState(false)
-  const isWindows = typeof navigator !== 'undefined' && /Win/i.test(navigator.platform || navigator.userAgent)
 
   useEffect(() => {
     return subscribeTerminalRuntime(runtime, () => forceRuntimeUpdate((value) => value + 1))
   }, [runtime])
 
   useEffect(() => {
-    setStartupShell(desktopTerminal?.startupShell ?? 'system')
-    setCustomShellPath(desktopTerminal?.customShellPath ?? '')
-  }, [desktopTerminal?.startupShell, desktopTerminal?.customShellPath])
+    setStartupShell(savedShell)
+    setCustomShellPath(compatiblePath)
+  }, [savedShell, compatiblePath, platform])
 
   useEffect(() => {
     if (!preferencesSaved) return
@@ -151,7 +158,7 @@ export function TerminalSettings({
     {
       value: 'system' as const,
       label: t('settings.terminal.shell.system'),
-      description: t('settings.terminal.shell.systemDesc'),
+      description: isLinux ? '$SHELL → /bin/bash → /bin/sh' : t('settings.terminal.shell.systemDesc'),
     },
     {
       value: 'pwsh' as const,
@@ -173,7 +180,7 @@ export function TerminalSettings({
       label: t('settings.terminal.shell.custom'),
       description: t('settings.terminal.shell.customDesc'),
     },
-  ], [t])
+  ].filter(item => isWindows || item.value === 'system' || item.value === 'custom'), [t, isWindows, isLinux])
 
   const resizeSession = useCallback(() => {
     // A hidden host measures as 0x0, and fitting against that pushes a 2x1
@@ -493,7 +500,7 @@ export function TerminalSettings({
         setPreferencesError(t('settings.terminal.customPathRequired'))
         return
       }
-      if (!/^[A-Za-z]:[\\/]/.test(trimmedPath)) {
+      if (isLinux ? !trimmedPath.startsWith('/') : !/^[A-Za-z]:[\\/]/.test(trimmedPath)) {
         setPreferencesError(t('settings.terminal.customPathAbsolute'))
         return
       }
@@ -559,7 +566,7 @@ export function TerminalSettings({
 
       {showPreferences && <TerminalAppearanceSettings />}
 
-      {showPreferences && isWindows && (
+      {showPreferences && (isWindows || isLinux) && (
         <>
           <SettingsSection
             title={t('settings.terminal.preferencesTitle')}
@@ -599,7 +606,7 @@ export function TerminalSettings({
                 <SettingsBlock>
                   <Input
                     label={t('settings.terminal.customPath')}
-                    placeholder={t('settings.terminal.customPathPlaceholder')}
+                    placeholder={isLinux ? t('settings.terminal.linuxPathPlaceholder') : t('settings.terminal.customPathPlaceholder')}
                     value={customShellPath}
                     size="md"
                     className="font-mono"
@@ -633,7 +640,7 @@ export function TerminalSettings({
               </SettingsBlock>
             </SettingsGroup>
           </SettingsSection>
-          <BashPathSettings isTauri={terminalApi.isAvailable()} />
+          {isWindows && <BashPathSettings isTauri={terminalApi.isAvailable()} />}
         </>
       )}
 

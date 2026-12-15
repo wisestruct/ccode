@@ -3,6 +3,9 @@
 .gitignore
 .DS_Store
 artifacts
+deploy/server/root
+deploy/server/config
+deploy/server/works
 coverage
 node_modules
 */node_modules

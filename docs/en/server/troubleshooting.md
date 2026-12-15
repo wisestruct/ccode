@@ -18,22 +18,22 @@ Look up the error or symptom you see below. For local desktop installation, blan
 1. **Cloud security group or host firewall is blocking the port**:
    - Tailscale and Cloudflare Tunnel need **no** inbound ports.
    - Domain HTTPS requires TCP `80` and `443` open.
-   - Only open TCP `3456` for temporary direct testing, and check OS firewalls (`sudo ufw status` or `sudo firewall-cmd --list-all`). See [Cloud Security Groups & Firewalls](./cloud-vps.md#firewall).
+   - Only open TCP `6060` for temporary direct testing, and check OS firewalls (`sudo ufw status` or `sudo firewall-cmd --list-all`). See [Cloud Security Groups & Firewalls](./cloud-vps.md#firewall).
 2. **Pairing string contains a private or Docker bridge IP**:
    - Inspect `url=` inside `cchaha://connect?url=...`. If it says `172.17.x.x`, `10.0.x.x`, or `127.0.0.1`, the server only saw its internal interface.
    - Regenerate the pairing string with `--public-url`:
      ```bash
      claude-haha server pair --public-url https://code.example.com
      # Or Tailscale IP:
-     claude-haha server pair --public-url http://100.x.y.z:3456
+     claude-haha server pair --public-url http://100.x.y.z:6060
      ```
 3. **Server is bound only to `127.0.0.1`**:
-   - Binding `127.0.0.1` is only for local Caddy/Nginx reverse proxies or Cloudflare Tunnel on the same machine. For direct LAN or Tailscale connections, ensure `--host 0.0.0.0` (or `CC_HAHA_BIND=0.0.0.0:3456`).
+   - Binding `127.0.0.1` is only for local Caddy/Nginx reverse proxies or Cloudflare Tunnel on the same machine. For direct LAN or Tailscale connections, ensure `--host 0.0.0.0` (or `CC_HAHA_BIND=0.0.0.0:6060`).
 4. **Verify the server is alive locally on the host**:
    ```bash
-   curl -i http://127.0.0.1:3456/health
+   curl -i http://127.0.0.1:6060/health
    ```
-   A healthy server returns `{"status":"ok",...}`. If it fails locally, inspect logs with `sudo journalctl -u cc-haha-server -n 50` (or `docker logs --tail 50 claude`).
+   A healthy server returns `{"status":"ok",...}`. If it fails locally, inspect logs with `sudo journalctl -u ccode-server -n 50` (or `docker logs --tail 50 ccode`).
 
 ## 401 / 403, Expired Pairing Code, or Locked Out {#auth}
 
@@ -42,7 +42,7 @@ Look up the error or symptom you see below. For local desktop installation, blan
 | **Pairing code expired or invalid** | Single-use pairing codes expire after 5 minutes, and generating a new code or restarting the server invalidates the previous code | Run `claude-haha server pair` again (or click **Generate Pairing Code** on Mac mini) and paste the fresh string |
 | **`429 PAIRING_LOCKED`** | 5 consecutive failed attempts destroyed the active code to block brute-forcing | Generate a fresh pairing code on the server |
 | **`401 Unauthorized`** | The device's `cch_srv_...` admin token was revoked on the server, or a manual paste lost characters / added whitespace | Re-pair the profile in **Settings → Server & Cloud**, or create a fresh token with `claude-haha server token create --name "laptop"` |
-| **`403 Forbidden` on a Cloudflare URL** | You pasted a **Phone connection** URL (restricted port `17463` mobile gateway) into Desktop Server settings | Use a tunnel pointing at the main server port (`3456`) or the Desktop Host Tunnel inside Mac mini's Server & Cloud card |
+| **`403 Forbidden` on a Cloudflare URL** | You pasted a **Phone connection** URL (restricted port `17463` mobile gateway) into Desktop Server settings | Use a tunnel pointing at the main server port (`6060`) or the Desktop Host Tunnel inside Mac mini's Server & Cloud card |
 | **Cleartext public HTTP warning banner** | You entered a public-IP `http://` URL outside LAN and outside Tailscale's `100.64.0.0/10` range | Switch to Tailscale, Cloudflare Tunnel, or Caddy/Nginx HTTPS following [Secure Public Access](./network-https.md) |
 
 ## WebSocket Disconnects, Missing Streaming, or Blank Live View {#websocket}
@@ -61,16 +61,16 @@ Look up the error or symptom you see below. For local desktop installation, blan
 
 **What you see** — The status bar warns that Desktop and Server protocol versions do not match, or newer remote features fail or stay disabled.
 
-**Cause** — Desktop auto-updated to a newer version while `cc-haha-server` on the remote host is still older (or vice versa).
+**Cause** — Desktop auto-updated to a newer version while `ccode-server` on the remote host is still older (or vice versa).
 
 **Fix:**
 - **One-line installer hosts**: re-run the installer to pull updates, rebuild, and restart the service cleanly:
   ```bash
-  curl -fsSL https://raw.githubusercontent.com/NanmiCoder/cc-haha/main/deploy/server/install.sh | bash -s -- --cn
+  curl -fsSL https://raw.githubusercontent.com/wisestruct/ccode/main/deploy/server/install.sh | bash -s -- --cn
   ```
 - **Docker Compose hosts**:
   ```bash
-  cd /opt/claude
+  cd /opt/ccode
   git pull --ff-only
   docker compose -f deploy/server/docker-compose.yml up -d --build
   ```
@@ -86,11 +86,12 @@ Look up the error or symptom you see below. For local desktop installation, blan
   ```
 - **One-line installer**: pass `--cn` (downloads both Bun runtime and npm packages from `registry.npmmirror.com`). If `raw.githubusercontent.com` times out, fetch `install.sh` via jsDelivr:
   ```bash
-  curl -fsSL https://fastly.jsdelivr.net/gh/NanmiCoder/cc-haha@main/deploy/server/install.sh | bash -s -- --cn
+  curl -fsSL https://fastly.jsdelivr.net/gh/wisestruct/ccode@main/deploy/server/install.sh | bash -s -- --cn
   ```
   If `git clone` is also slow, set `CC_HAHA_REPO_URL=<git-mirror>` beforehand.
-- **Docker pulls & builds**: Docker Compose uses Huawei Cloud APT and `npmmirror` by default. Override `APT_MIRROR`, `NPM_REGISTRY`, or `NODE_MIRROR` to change individual download sources:
+- **Docker pulls & builds**: run `sh deploy/server/scripts/node.sh` first to download the fixed Node.js and Bun versions into the local `tools` directory before building. Docker Compose uses Huawei Cloud APT and `npmmirror` by default; override `APT_MIRROR` or `NPM_REGISTRY` to change their download sources. For another architecture or your own archives, place the files in `deploy/server/tools` and set `NODE_ARCHIVE` and `BUN_ARCHIVE` to their filenames:
   ```bash
+  sh deploy/server/scripts/node.sh
   docker compose -f deploy/server/docker-compose.yml up -d --build
   ```
 

@@ -57,6 +57,14 @@ describe('remote standalone server mode & remote-desktop authorization', () => {
     await fs.rm(tempRoot, { recursive: true, force: true })
   })
 
+  test('container startup leaves admin provisioning to an explicit token command', async () => {
+    const auth = new ServerAdminAuthService({ ...process.env, CC_HAHA_SERVER_ADMIN_TOKEN: '', CC_HAHA_SERVER_AUTO_BOOTSTRAP: '0' })
+    expect(await auth.ensureBootstrapToken({ host: '0.0.0.0', serverMode: 'remote' })).toEqual({ created: false })
+    expect(await auth.hasConfiguredAuth()).toBe(false)
+    const { token } = await auth.createToken('web-browser')
+    expect(await auth.validateToken(token)).toBe(true)
+  })
+
   test('enforces admin auth in remote mode, grants remote-desktop management, and isolates h5-browser', async () => {
     const authService = new ServerAdminAuthService()
     const bootstrap = await authService.ensureBootstrapToken({

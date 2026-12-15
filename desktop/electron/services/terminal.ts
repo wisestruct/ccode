@@ -210,6 +210,7 @@ export function defaultShell(
     return env.COMSPEC || 'powershell.exe'
   }
 
+  if (platform === 'linux') return env.SHELL || (fileExists('/bin/bash') ? '/bin/bash' : '/bin/sh')
   return env.SHELL || (fileExists('/bin/zsh') ? '/bin/zsh' : '/bin/bash')
 }
 
@@ -217,10 +218,15 @@ export function resolveDesktopTerminalShell(
   platform: NodeJS.Platform,
   config: DesktopTerminalConfig | null | undefined,
 ): string | null {
-  if (platform !== 'win32' || !config) return null
+  if (!config) return null
   const startupShell = typeof config.startupShell === 'string'
     ? config.startupShell.trim()
     : undefined
+  if (platform === 'linux' && startupShell === 'custom') {
+    const shell = typeof config.customShellPath === 'string' ? config.customShellPath.trim() : ''
+    return path.posix.isAbsolute(shell) ? shell : null
+  }
+  if (platform !== 'win32') return null
   switch (startupShell) {
     case undefined:
     case '':

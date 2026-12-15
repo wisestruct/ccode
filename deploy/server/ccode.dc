@@ -1,0 +1,252 @@
+# syntax=docker/dockerfile:1.19
+# 在原 gdesk 构建上下文（包含 root、localtime、tools、scripts、uv.sh）执行；更换 root 后加 --no-cache-filter runtime。
+# docker build --progress=plain -t ccodem:latest --secret id=root,src=./root \
+#   --build-context ccode=/home/hostfs/xinggui/survey/study/ccode/build/ccode -f ccode.dc .
+# mkdir -p /home/hostfs/common/app/conda
+# cp /usr/local/conda/envs /home/hostfs/common/app/conda/envs/ -rf;cp /usr/local/conda/pkgs  /home/hostfs/common/app/conda/pkgs/ -rf
+# mkdir -p /home/hostfs/common/app/hatch
+# docker run -itd -p 2022:22 -p 4000:4000 -p 127.0.0.1:6060:6060 -p 9611-9620:9611-9620 --gpus all -v /opt/hostfs:/home/hostfs -v gdeskc-config:/root/.claude --restart=always --shm-size=16g --hostname=gdeskc --name=gdeskc ccodem:latest
+# docker exec gdeskc claude-haha server token create --name web-browser
+# docker pull docker.m.daocloud.io/nvidia/cuda:13.3.0-devel-ubuntu26.04
+# 默认 NoMachine + XFCE。运行时 --gpus all -e GDESK_DISPLAY_BACKEND=nvidia 强制硬件渲染；auto 允许回退 Xvfb。
+# 首次启动执行 docker exec -it gdeskc passwd desktop。旧版 VNC 用 --build-arg DESKTOP_BACKEND=vnc。
+# 1. Isaac: https://isaac-sim.github.io/IsaacLab/main/source/setup/installation/pip_installation.html
+# 2. ./isaaclab.sh --new; python -m pip install -e source/aactest/
+# docker diff gdc
+# docker commit gdc dgpu
+# 华为云控制台SWR获取登录指令
+# docker tag dgpu swr.cn-south-1.myhuaweicloud.com/gdocker/dgpu
+# docker push swr.cn-south-1.myhuaweicloud.com/gdocker/dgpu
+# --------------------------------------------------------------------------------------------------------------------------------------
+# conda install pytorch=2.4.1 torchvision torchaudio pytorch-cuda=12.4 -c pytorch-test -c nvidia
+# conda create --name com --clone gpu -y
+# conda config --show
+# 默认不进入conda base：
+# conda config --set auto_activate_base false
+# git config --global credential.helper store
+# git config --global user.name "wisestruct"
+# git config --global user.email "xiaoxinggui@outlook.com"
+########################################################################################################################################
+FROM ubuntu:26.04 AS ccode-builder
+ARG NODE_ARCHIVE=node-v22.14.0-linux-x64.tar.xz
+ARG BUN_ARCHIVE=bun-linux-x64-baseline-1.4.3.tgz
+ARG INSTALL_H5=1
+ARG CN_MIRROR=1
+ARG APT_MIRROR=http://repo.huaweicloud.com
+ARG NPM_REGISTRY=https://registry.npmmirror.com
+
+COPY ./tools/${NODE_ARCHIVE} /tmp/node.tar.xz
+COPY ./tools/${BUN_ARCHIVE} /tmp/bun.tgz
+RUN set -eu; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends \
+      ca-certificates git python3 build-essential xz-utils; \
+    tar -xJf /tmp/node.tar.xz -C /usr/local --strip-components=1; \
+    tar -xzf /tmp/bun.tgz -C /tmp; \
+    install -m 0755 /tmp/package/bin/bun /usr/local/bin/bun; \
+    rm -rf /tmp/node.tar.xz /tmp/bun.tgz /tmp/package; \
+    rm -rf /var/lib/apt/lists/*
+
+
+WORKDIR /app
+
+COPY --from=ccode package.json bun.lock ./
+RUN --mount=type=cache,id=ccode-bun,target=/root/.bun/install/cache \
+    bun install --frozen-lockfile --network-concurrency=32 --verbose --registry="$NPM_REGISTRY"
+
+COPY --from=ccode adapters/package.json adapters/bun.lock* ./adapters/
+RUN --mount=type=cache,id=ccode-bun,target=/root/.bun/install/cache \
+    cd adapters && bun install --frozen-lockfile --network-concurrency=32 --verbose --registry="$NPM_REGISTRY"
+
+COPY --from=ccode mobile/package.json mobile/bun.lock* ./mobile/
+COPY --from=ccode mobile/patches ./mobile/patches/
+COPY --from=ccode desktop/package.json desktop/bun.lock* ./desktop/
+RUN --mount=type=cache,id=ccode-bun,target=/root/.bun/install/cache \
+    if [ "$INSTALL_H5" = "1" ]; then \
+      (cd mobile && bun install --frozen-lockfile --network-concurrency=32 --verbose --registry="$NPM_REGISTRY") && \
+      (cd desktop && bun install --frozen-lockfile --network-concurrency=32 --verbose --registry="$NPM_REGISTRY"); \
+    fi
+
+COPY --from=ccode --exclude=deploy/server/root --exclude=deploy/server/tools . .
+RUN mkdir -p /app/desktop/dist && \
+    if [ "$INSTALL_H5" = "1" ]; then \
+      cd desktop && bun run build; \
+    fi
+
+FROM nvidia/cuda:13.3.0-devel-ubuntu26.04 AS runtime
+ARG APP_VERSION=0.9.3-docker
+ARG INSTALL_CHROMIUM=0
+ENV DEBIAN_FRONTEND=noninteractive
+RUN --mount=type=secret,id=root,required=true chpasswd < /run/secrets/root
+
+ENV LANG=C.UTF-8
+ENV LANGUAGE=C.UTF-8
+ENV LC_ALL=C.UTF-8
+
+RUN sed -i "s@http://.*archive.ubuntu.com@http://mirrors.huaweicloud.com@g" /etc/apt/sources.list.d/ubuntu.sources
+RUN sed -i "s@http://.*security.ubuntu.com@http://mirrors.huaweicloud.com@g" /etc/apt/sources.list.d/ubuntu.sources
+
+# http://localhost:6901/?password=123123
+ENV DISPLAY=:1 VNC_PORT=5901 NO_VNC_PORT=6901
+
+EXPOSE $VNC_PORT $NO_VNC_PORT 22 9611-9620
+ENV HOME=/root TERM=xterm STARTUPDIR=/root/app/scripts NO_VNC_HOME=/opt/noVNC DEBIAN_FRONTEND=noninteractive \
+    VNC_COL_DEPTH=24 VNC_RESOLUTION=1920x1080 VNC_PW=123123 VNC_VIEW_ONLY=false
+WORKDIR $HOME
+
+# packages：rsync -av root@10.2.5.6:/home/hostfs/m4000.pt . && rsync -avh -e "ssh -p 30157" root@192.168.196.19:/home/hostfs/*.mp4 .
+RUN apt-get -y update && apt-get install -y --no-install-recommends build-essential git rsync vim tree curl net-tools inetutils-ping \
+    wget unzip locales htop tzdata openssh-server gdb patchelf ca-certificates libjpeg-dev libpng-dev ffmpeg cmake swig libssl-dev  \
+    mesa-vulkan-drivers bzip2 supervisor xvfb python3-dev vulkan-tools libvulkan1 ripgrep \
+    && apt-get clean -y
+
+# timezone
+COPY ./localtime /etc/localtime
+RUN echo "Asia/Shanghai" > /etc/timezone
+
+ARG DESKTOP_BACKEND=nomachine
+ENV CCODE_DESKTOP_BACKEND=${DESKTOP_BACKEND} \
+    NVIDIA_DRIVER_CAPABILITIES=compute,utility,graphics,display,video \
+    GDESK_DISPLAY_BACKEND=auto GDESK_GPU_INDEX=0
+COPY ./scripts/ /root/app/scripts
+COPY --from=ccode --chmod=0755 deploy/server/gdesk0.sh /usr/local/bin/gdesk0.sh
+RUN --mount=type=bind,source=tools,target=/root/app/tools \
+    set -eu; \
+    mkdir -p /var/run/sshd; \
+    case "$CCODE_DESKTOP_BACKEND" in \
+      nomachine) /usr/local/bin/gdesk0.sh install ;; \
+      vnc) apt-get update; \
+        apt-get install -y --no-install-recommends dbus-x11 dos2unix fonts-noto-cjk \
+          tigervnc-standalone-server x11-xserver-utils xfce4 xfce4-terminal; \
+        apt-get clean; rm -rf /var/lib/apt/lists/*; \
+        dos2unix /root/app/scripts/*.sh; chmod +x /root/app/scripts/*.sh; \
+        mkdir -p "$NO_VNC_HOME/utils/websockify"; \
+        tar -zxf /root/app/tools/v1.6.0.tar.gz -C "$NO_VNC_HOME" --strip-components=1; \
+        tar -zxf /root/app/tools/websockify-0.13.0.tar.gz -C "$NO_VNC_HOME/utils/websockify" --strip-components=1; \
+        ln -s "$NO_VNC_HOME/vnc.html" "$NO_VNC_HOME/index.html" ;; \
+      *) echo 'DESKTOP_BACKEND must be nomachine or vnc' >&2; exit 1 ;; \
+    esac
+
+# uv download通常会失败需要翻墙才行，所以使用本地的
+COPY ./uv.sh /tmp/uv.sh
+# RUN wget -qO /tmp/uv.sh https://astral.sh/uv/install.sh
+RUN chmod +x /tmp/uv.sh && /tmp/uv.sh
+
+# install conda
+RUN wget --quiet https://repo.anaconda.com/miniconda/Miniconda3-latest-Linux-x86_64.sh -O ~/conda.sh && \
+    /bin/bash ~/conda.sh -b -p /usr/local/conda && rm ~/conda.sh && . /usr/local/conda/etc/profile.d/conda.sh && \
+    conda init && conda clean -ya
+
+ENV PATH=/usr/local/conda/bin:$PATH
+RUN conda tos accept --override-channels --channel https://repo.anaconda.com/pkgs/main && \
+    conda tos accept --override-channels --channel https://repo.anaconda.com/pkgs/r
+
+# 如果后期想删除，--add改为--remove，通过 conda config --show确认是否成功
+#conda config --remove channels https://mirrors.tuna.tsinghua.edu.cn/anaconda/pkgs/main/
+RUN conda config --add channels https://mirrors.tuna.tsinghua.edu.cn/anaconda/pkgs/free/
+RUN conda config --add channels https://mirrors.tuna.tsinghua.edu.cn/anaconda/pkgs/main
+RUN conda config --set show_channel_urls yes
+# pip config list 确认， 删除可以用： pip config unset global.index-url
+#RUN pip config set global.index-url https://pypi.mirrors.tuna.tsinghua.edu.cn/simple
+# 如果env是复制搬移的，则需要： conda install pip --force-reinstall
+RUN pip config set global.index-url https://mirrors.aliyun.com/pypi/simple/
+RUN conda create --name gpu python=3.12 -y
+RUN mv /usr/local/conda/envs /usr/local/conda/envs0 && ln -s /home/hostfs/common/app/conda/envs/ /usr/local/conda/envs
+RUN mv /usr/local/conda/pkgs /usr/local/conda/pkgs0 && ln -s /home/hostfs/common/app/conda/pkgs/ /usr/local/conda/pkgs
+#RUN conda install mamba -n base -c conda-forge
+RUN UV_DEFAULT_INDEX=https://mirrors.aliyun.com/pypi/simple/ UV_TOOL_DIR=/opt/uv-tools UV_TOOL_BIN_DIR=/usr/local/conda/bin UV_PYTHON_DOWNLOADS=0 /root/.local/bin/uv tool install --python /usr/local/conda/bin/python hatch
+
+RUN apt-get update && apt-get install -y --no-install-recommends ibus-pinyin && \
+    apt-get clean && rm -rf /var/lib/apt/lists/*
+RUN sed -i 's/#PermitRootLogin prohibit-password/PermitRootLogin yes/' /etc/ssh/sshd_config
+# 禁用pam限制
+RUN sed -i 's@session\s*required\s*pam_loginuid.so@session optional pam_loginuid.so@g' /etc/pam.d/sshd
+SHELL ["/bin/bash", "-c"]
+
+RUN if [ "$INSTALL_CHROMIUM" = "1" ]; then \
+      apt-get update && \
+      apt-get install -y --no-install-recommends chromium fonts-noto-cjk fonts-liberation && \
+      rm -rf /var/lib/apt/lists/*; \
+    fi
+
+COPY --from=ccode-builder /usr/local/bin/bun /usr/local/bin/bun
+COPY --from=ccode-builder /usr/local/bin/node /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /usr/local/bin/
+COPY --from=ccode-builder /usr/local/lib/node_modules /usr/local/lib/node_modules
+RUN ln -s /usr/local/bin/bun /usr/local/bin/bunx
+
+COPY --from=ccode-builder /app/package.json /app/bun.lock /app/bunfig.toml /app/preload.ts /app/tsconfig.json /app/
+COPY --from=ccode-builder /app/node_modules /app/node_modules
+COPY --from=ccode-builder /app/bin /app/bin
+COPY --from=ccode-builder /app/src /app/src
+COPY --from=ccode-builder /app/stubs /app/stubs
+COPY --from=ccode-builder /app/adapters /app/adapters
+COPY --from=ccode-builder /app/desktop/package.json /app/desktop/package.json
+COPY --from=ccode-builder /app/desktop/dist /app/desktop/dist
+
+RUN cat > /usr/local/bin/ccode-desktop-entrypoint.sh <<'CCODE_ENTRYPOINT'
+#!/usr/bin/env bash
+set -euo pipefail
+
+case "$CCODE_DESKTOP_BACKEND" in
+  nomachine) desktop_entrypoint=/usr/local/bin/gdesk0.sh ;;
+  vnc) desktop_entrypoint="${CCODE_VNC_ENTRYPOINT:-/root/app/scripts/vnc_startup.sh}" ;;
+  *) exit 2 ;;
+esac
+server_bin="${CCODE_SERVER_BIN:-/usr/local/bin/claude-server}"
+
+if [[ "${1:-}" =~ ^(-h|--help)$ ]]; then
+  exec "$desktop_entrypoint" "$@"
+fi
+
+"$server_bin" start \
+  --host "${CC_HAHA_HOST:-0.0.0.0}" \
+  --port "${CC_HAHA_PORT:-6060}" &
+ccode_pid=$!
+
+if [ "$#" -eq 0 ]; then
+  set -- --wait
+fi
+"$desktop_entrypoint" "$@" &
+desktop_pid=$!
+
+shutdown() {
+  trap - EXIT INT TERM
+  kill -TERM "$desktop_pid" "$ccode_pid" 2>/dev/null || true
+  wait || true
+}
+trap shutdown EXIT
+trap 'exit 0' INT TERM
+wait -n "$desktop_pid" "$ccode_pid"
+CCODE_ENTRYPOINT
+RUN printf '%s\n' \
+      '#!/bin/sh' \
+      'exec bun --no-env-file run /app/bin/claude-haha "$@"' \
+      > /usr/local/bin/claude-haha && \
+    printf '%s\n' \
+      '#!/bin/sh' \
+      'exec claude-haha server "$@"' \
+      > /usr/local/bin/claude-server && \
+    chmod 0755 /usr/local/bin/ccode-desktop-entrypoint.sh \
+      /usr/local/bin/claude-haha /usr/local/bin/claude-server
+
+ENV NODE_ENV=production \
+    APP_VERSION=${APP_VERSION} \
+    CLAUDE_CONFIG_DIR=/root/.claude \
+    CLAUDE_H5_DIST_DIR=/app/desktop/dist \
+    CC_HAHA_SERVER_MODE=remote \
+    CC_HAHA_WORKSPACE_ROOTS=/home \
+    CC_HAHA_CHROME_NO_SANDBOX=1 \
+    IS_SANDBOX=1
+
+VOLUME ["/root/.claude"]
+EXPOSE 6060 4000
+
+HEALTHCHECK --interval=30s --timeout=8s --start-period=75s --retries=3 \
+  CMD curl --noproxy '*' -fsS "http://127.0.0.1:${CC_HAHA_PORT:-6060}/health" && \
+      { [ "$CCODE_DESKTOP_BACKEND" != nomachine ] || /usr/local/bin/gdesk0.sh health; } || exit 1
+
+RUN echo "built docker image successfully!"
+
+COPY --from=ccode --chmod=0755 deploy/server/entrypoint.sh /usr/local/bin/claude-entrypoint.sh
+ENTRYPOINT ["/usr/local/bin/claude-entrypoint.sh", "/usr/local/bin/ccode-desktop-entrypoint.sh"]
+CMD ["--wait"]

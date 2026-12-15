@@ -18,22 +18,22 @@ order: 5
 1. **云控制台安全组 / 防火墙未放行**：
    - 使用 Tailscale 或 Cloudflare Tunnel 时无需开入站端口；
    - 使用域名 HTTPS 时请确认安全组已放行 TCP `80` 和 `443`；
-   - 仅临时直连测试时才放行 TCP `3456`，并同时检查 Linux 本机 `sudo ufw status` 或 `sudo firewall-cmd --list-all`。详细步骤见 [腾讯云与阿里云安全组设置](./cloud-vps.md#firewall)。
+   - 仅临时直连测试时才放行 TCP `6060`，并同时检查 Linux 本机 `sudo ufw status` 或 `sudo firewall-cmd --list-all`。详细步骤见 [腾讯云与阿里云安全组设置](./cloud-vps.md#firewall)。
 2. **连接串里生成了内网 IP 或 Docker 容器 IP**：
    - 看看粘贴的 `cchaha://connect?url=...` 里的地址是不是 `172.17.x.x`、`10.0.x.x` 或 `127.0.0.1`——云服务器网卡通常只绑定内网 IP，容器内也不感知外网域名。
    - 重新生成配对串时显式传入外部地址：
      ```bash
      claude-haha server pair --public-url https://code.example.com
      # 或 Tailscale IP：
-     claude-haha server pair --public-url http://100.x.y.z:3456
+     claude-haha server pair --public-url http://100.x.y.z:6060
      ```
 3. **服务端只监听了 `127.0.0.1`**：
-   - 只有在前面挂了同机 Caddy / Nginx 反代或 Cloudflare Tunnel 时才绑定 `127.0.0.1`。如果要通过局域网或 Tailscale 直接连端口，请确认启动参数为 `--host 0.0.0.0`（或 `CC_HAHA_BIND=0.0.0.0:3456`）。
+   - 只有在前面挂了同机 Caddy / Nginx 反代或 Cloudflare Tunnel 时才绑定 `127.0.0.1`。如果要通过局域网或 Tailscale 直接连端口，请确认启动参数为 `--host 0.0.0.0`（或 `CC_HAHA_BIND=0.0.0.0:6060`）。
 4. **先在服务器本机自检进程是否活着**：
    ```bash
-   curl -i http://127.0.0.1:3456/health
+   curl -i http://127.0.0.1:6060/health
    ```
-   正常会返回 `{"status":"ok",...}`。如果本机都没通，查看服务日志：`sudo journalctl -u cc-haha-server -n 50`（Docker 用 `docker logs --tail 50 claude`）。
+   正常会返回 `{"status":"ok",...}`。如果本机都没通，查看服务日志：`sudo journalctl -u ccode-server -n 50`（Docker 用 `docker logs --tail 50 ccode`）。
 
 ## 401 / 403、配对码过期或连续输错被锁定 {#auth}
 
@@ -42,7 +42,7 @@ order: 5
 | 提示 **配对码已过期 / 无效** | 一次性配对码默认 5 分钟有效、用完即焚；重新生成新码或重启服务端会让旧码立即作废 | 在服务端重新运行 `claude-haha server pair`（或 Mac mini 重新点「生成配对码」）再粘贴 |
 | 提示 **`429 PAIRING_LOCKED`** | 连续 5 次输错配对码触发自动防爆破销毁 | 在服务端重新生成一枚新的配对码即可解锁 |
 | 提示 **`401 Unauthorized`** | 管理员令牌（`cch_srv_...`）在服务端被吊销，或手动粘贴时漏了字符 / 带了空格 | 在 **设置 → 服务端连接** 编辑该节点重新配对，或用 `claude-haha server token create --name "laptop"` 生成新令牌 |
-| 提示 **`403 Forbidden`** 且用的是 Cloudflare 地址 | 误把 **手机连接（`17463` 端口受限网关）** 生成的 Cloudflare URL 填进了桌面端服务端连接 | 手机网关只认手机 App / H5；桌面端请使用指向主服务端口（`3456`）的隧道或 Mac mini 共享卡片里的桌面主机隧道 |
+| 提示 **`403 Forbidden`** 且用的是 Cloudflare 地址 | 误把 **手机连接（`17463` 端口受限网关）** 生成的 Cloudflare URL 填进了桌面端服务端连接 | 手机网关只认手机 App / H5；桌面端请使用指向主服务端口（`6060`）的隧道或 Mac mini 共享卡片里的桌面主机隧道 |
 | 顶部出现 **公网明文 HTTP 安全警告** | 你填了公网 IP 的 `http://` 地址（非局域网且非 `100.64.0.0/10` Tailscale 网段） | 切勿长期裸用公网明文 HTTP，按 [公网安全接入](./network-https.md) 改用 Tailscale、Cloudflare Tunnel 或 Caddy / Nginx HTTPS |
 
 ## WebSocket 反复断连、对话不流式输出或实时视图黑屏 {#websocket}
@@ -61,16 +61,16 @@ order: 5
 
 **常见现象** — 连接状态栏提示桌面端与服务端版本不一致、协议不兼容，或部分新按钮灰掉 / 报错。
 
-**原因** — 你的笔记本桌面端已经自动更新到最新版，而云端服务器上的 `cc-haha-server` 还停留在旧版本（或反过来）。
+**原因** — 你的笔记本桌面端已经自动更新到最新版，而云端服务器上的 `ccode-server` 还停留在旧版本（或反过来）。
 
 **怎么办：**
 - **一键脚本部署的服务器**：直接重跑一次安装命令，脚本会自动拉取最新代码、重新构建并平滑重启服务：
   ```bash
-  curl -fsSL https://raw.githubusercontent.com/NanmiCoder/cc-haha/main/deploy/server/install.sh | bash -s -- --cn
+  curl -fsSL https://raw.githubusercontent.com/wisestruct/ccode/main/deploy/server/install.sh | bash -s -- --cn
   ```
 - **Docker Compose 部署的服务器**：
   ```bash
-  cd /opt/claude
+  cd /opt/ccode
   git pull --ff-only
   docker compose -f deploy/server/docker-compose.yml up -d --build
   ```
@@ -86,11 +86,12 @@ order: 5
   ```
 - **一键脚本**：务必附带 `--cn` 参数（会自动通过 `registry.npmmirror.com` 下载 Bun 与 npm 依赖）；如果 `raw.githubusercontent.com` 超时，可改用 jsDelivr 镜像地址拉取安装脚本：
   ```bash
-  curl -fsSL https://fastly.jsdelivr.net/gh/NanmiCoder/cc-haha@main/deploy/server/install.sh | bash -s -- --cn
+  curl -fsSL https://fastly.jsdelivr.net/gh/wisestruct/ccode@main/deploy/server/install.sh | bash -s -- --cn
   ```
   若 GitHub `git clone` 也慢，可指定镜像仓库地址：`CC_HAHA_REPO_URL=<镜像地址> curl ... | bash -s -- --cn`。
-- **Docker 镜像与构建**：Docker Compose 默认使用华为云 APT 源与 `npmmirror`。可分别通过 `APT_MIRROR`、`NPM_REGISTRY`、`NODE_MIRROR` 覆盖下载源：
+- **Docker 镜像与构建**：先运行 `sh deploy/server/scripts/node.sh`，将固定版本的 Node.js 和 Bun 下载到本地 `tools`，再构建镜像。Docker Compose 默认使用华为云 APT 源与 `npmmirror`，可通过 `APT_MIRROR`、`NPM_REGISTRY` 覆盖对应下载源。使用其他架构或自备归档时，确保文件位于 `deploy/server/tools`，并通过 `NODE_ARCHIVE`、`BUN_ARCHIVE` 指定文件名：
   ```bash
+  sh deploy/server/scripts/node.sh
   docker compose -f deploy/server/docker-compose.yml up -d --build
   ```
 

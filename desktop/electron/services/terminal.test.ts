@@ -178,6 +178,22 @@ describe('Electron terminal service', () => {
     expect(defaultShell('linux', { SHELL: '/bin/fish' }, null, () => false)).toBe('/bin/fish')
   })
 
+  it('uses absolute Linux shell paths and ignores Windows or relative settings', () => {
+    const dir = tempDir()
+    const service = new ElectronTerminalService({
+      env: { CLAUDE_CONFIG_DIR: dir, SHELL: '/bin/bash' },
+      platform: 'linux',
+    })
+    for (const customShellPath of ['C:\\Tools\\shell.exe', 'bin/zsh', ' /usr/bin/zsh ']) {
+      fs.writeFileSync(path.join(dir, 'settings.json'), JSON.stringify({
+        desktopTerminal: { startupShell: 'custom', customShellPath },
+      }))
+      expect(service.resolveShell()).toBe(customShellPath.trim().startsWith('/') ? '/usr/bin/zsh' : '/bin/bash')
+    }
+    expect(resolveDesktopTerminalShell('linux', { startupShell: 'cmd' })).toBeNull()
+    expect(defaultShell('linux', {}, null, () => true)).toBe('/bin/bash')
+  })
+
   it('reads desktop terminal settings from the Claude config directory', () => {
     const dir = tempDir()
     fs.mkdirSync(path.join(dir, '.claude'), { recursive: true })

@@ -19,7 +19,7 @@ This guide walks you through deploying the standalone cc-haha server on a Linux 
    - Pulling from GitHub or Docker Hub can be slow — use the `--cn` flag and a Docker registry mirror shown below.
    - If you plan to use **Claude / ChatGPT / Grok official accounts** or overseas APIs on a Mainland China VM, the VM itself needs outbound access to those upstream endpoints (configure a remote network proxy in cc-haha; see [Headless OAuth](./remote-features.md#oauth)). Domestic APIs such as DeepSeek, Kimi, and Zhipu GLM work directly.
 3. **Pick your network access strategy first (determines firewall ports)**:
-   - **No domain, don't want port 3456 open**: use **Tailscale** or Docker's built-in **Cloudflare Tunnel** (zero inbound ports needed).
+   - **No domain, don't want port 6060 open**: use **Tailscale** or Docker's built-in **Cloudflare Tunnel** (zero inbound ports needed).
    - **Own a domain**: open only ports `80` and `443` and terminate HTTPS with Caddy or Nginx.
    - See [Secure Public Access](./network-https.md) for full details.
 
@@ -43,14 +43,17 @@ Configure your cloud provider's official Docker registry mirror in `/etc/docker/
 ### 2. Clone and launch
 
 ```bash
-git clone https://github.com/NanmiCoder/cc-haha.git /opt/claude
-cd /opt/claude
+git clone https://github.com/wisestruct/ccode.git /opt/ccode
+cd /opt/ccode
 ```
+
+Run `node.sh` with no arguments first to download the fixed Node.js 22.14.0 and Bun 1.4.3 archives for the current machine into `deploy/server/tools`. It does not install either runtime on the host; the Docker build uses these local archives.
 
 Choose the profile combination that matches your setup:
 
 ```bash
-# 1) Standard Web Server: browser UI + API (binds 0.0.0.0:3456)
+# 1) Standard Web Server: browser UI + API (binds 0.0.0.0:6060)
+sh deploy/server/scripts/node.sh
 docker compose -f deploy/server/docker-compose.yml up -d --build
 
 # Huawei Cloud APT and npmmirror are used by default to accelerate image builds
@@ -69,44 +72,41 @@ Key environment variables (set in `deploy/server/.env` or inline):
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `CC_HAHA_PUBLIC_URL` | Empty | **Strongly recommended on cloud VMs**, e.g. `https://code.example.com` or `http://100.x.y.z:3456`. Ensures pairing strings carry your real external URL instead of a container bridge IP |
-| `CN_MIRROR` | `1` | When a download source is empty, use Aliyun Debian APT and `npmmirror` for Node / npm downloads; explicitly configured sources take precedence |
-| `APT_MIRROR` | `http://repo.huaweicloud.com` | Debian APT download source; override to use another mirror |
+| `CC_HAHA_PUBLIC_URL` | Empty | **Strongly recommended on cloud VMs**, e.g. `https://code.example.com` or `http://100.x.y.z:6060`. Ensures pairing strings carry your real external URL instead of a container bridge IP |
+| `CN_MIRROR` | `1` | When `NPM_REGISTRY` is empty, use `npmmirror` for npm dependencies; an explicitly configured registry takes precedence |
+| `APT_MIRROR` | `http://repo.huaweicloud.com` | Ubuntu APT download source; override to use another mirror |
 | `NPM_REGISTRY` | `https://registry.npmmirror.com` | npm registry used for build dependencies; override to use another registry |
-| `NODE_MIRROR` | `https://npmmirror.com/mirrors/node` | Node.js download source; override to use another mirror |
+| `NODE_ARCHIVE` / `BUN_ARCHIVE` | Fixed-version x64 filenames | Node.js / Bun archive filenames in `deploy/server/tools`; override for another architecture or your own packages |
 | `INSTALL_H5` | `1` | Build the desktop Web and mobile H5 pages by default. Set to `0` to skip frontend dependency installation and builds for an API-only server |
-| `CC_HAHA_BIND` | `0.0.0.0:3456` | Host bind address. Change to `127.0.0.1:3456` when fronting with Caddy or Nginx on the same host |
-| `CC_HAHA_CONFIG_DIR` | `/home/hostfs/xinggui/com/dclaude` | Host configuration directory mounted at `/home/root/.claude` inside the container, storing server configuration, access tokens, and session state |
-| `CC_HAHA_WORKSPACE_DIR` | `./workspace` | Host directory mounted at `/workspace` inside the container |
+| `CC_HAHA_BIND` | `0.0.0.0:6060` | Host bind address. Change to `127.0.0.1:6060` when fronting with Caddy or Nginx on the same host |
+| `CC_HAHA_CONFIG_DIR` | `./config` | Host configuration directory mounted at `/root/.claude` inside the container, storing server configuration, access tokens, and session state |
+| `CC_HAHA_WORKSPACE_DIR` | `./works` | Host directory mounted at `/works` inside the container |
 | `CF_TUNNEL_TOKEN` | Empty | Optional token for a fixed-domain Cloudflare Named Tunnel with `--profile tunnel`; leave blank for a zero-account Quick Tunnel |
 
 When using `--profile tunnel` without a token (Quick Tunnel), print the generated `https://*.trycloudflare.com` URL from container logs:
 
 ```bash
-docker logs claude-tunnel 2>&1 | grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' | tail -n 1
+docker logs ccode-tunnel 2>&1 | grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' | tail -n 1
 ```
 
 ### 3. Open and sign in to the Web UI {#docker-web}
 
 The default image includes the full desktop browser UI. You do not need to install Desktop or start a separate frontend:
 
-- On the server itself, open `http://127.0.0.1:3456/`. From another computer, replace that with `http://<server-ip>:3456/`. With a domain or Cloudflare Tunnel, open the corresponding HTTPS root URL.
-- On a phone, open `https://<your-domain>/m` (or the corresponding `http://...:3456/m`).
-- Every Docker start creates a new `docker-web-admin` administrator token and prints it directly in the logs. Find `Created administrator token "docker-web-admin"` and copy the complete `cch_srv_...` value below it into the login form at `/`, then connect. Mounted configuration does not suppress this token; after a restart, use the latest one in the logs. This opens the native desktop workspace; do not use the public `/remote` view instead. A `cchaha://connect?...` string is for Desktop pairing, not this field.
+- On the server itself, open `http://127.0.0.1:6060/`. From another computer, replace that with `http://<server-ip>:6060/`. With a domain or Cloudflare Tunnel, open the corresponding HTTPS root URL.
+- On a phone, open `https://<your-domain>/m` (or the corresponding `http://...:6060/m`).
+- Container startup no longer creates or prints administrator tokens. For your first login, run the command below, store the complete token securely, and sign in at `/`. Reuse it across restarts with the same configuration directory. A `cchaha://connect?...` string is for Desktop pairing, not this field.
 - The mobile H5 page `/m` uses a separate H5 access token; it is not interchangeable with the administrator token above. Same-origin browser administrator connections use the `web-admin` identity and reuse the desktop React settings directly. Paired Electron clients continue to use `remote-desktop`; the two identities are independent, and neither means VNC or a streamed remote screen.
 
 ```bash
-# Read the administrator token in the startup logs
-docker compose -f deploy/server/docker-compose.yml logs claude
-
-# You can also manually create an additional administrator token:
-# docker exec claude claude-haha server token create --name web-browser
+# First login or when you need another token
+docker exec ccode claude-haha server token create --name web-browser
 
 # The health check does not need a token
-curl --fail http://127.0.0.1:3456/health
+curl --fail http://127.0.0.1:6060/health
 ```
 
-The administrator token is stored in the current tab's `sessionStorage` and restored on refresh; closing the tab requires signing in again. Anyone who can read the container logs can also read the administrator token: restrict log access, sign in only on a trusted device, then configure a model provider to start working. Do not expose plaintext HTTP to the public Internet for extended use. Follow [Secure Public Access](./network-https.md) to configure HTTPS or a private network, and set `CC_HAHA_BIND=127.0.0.1:3456` when using a reverse proxy on the same host.
+The administrator token is stored in the current tab's `sessionStorage` and restored on refresh; closing the tab requires signing in again. Before upgrading, set `CC_HAHA_CONFIG_DIR` to the previous host configuration directory to avoid starting with empty state. Tokens printed in older logs remain valid until revoked; revoke any you no longer use. Do not expose plaintext HTTP to the public Internet for extended use. Follow [Secure Public Access](./network-https.md) to configure HTTPS or a private network, and set `CC_HAHA_BIND=127.0.0.1:6060` when using a reverse proxy on the same host.
 
 For a lighter image with only the API and Desktop Remote Mode, run `INSTALL_H5=0 docker compose -f deploy/server/docker-compose.yml up -d --build`. This mode serves no browser pages, while `/health`, the API, and WebSocket remain available.
 
@@ -116,29 +116,29 @@ The browser uses the access token above, so skip this step unless you want to co
 
 ```bash
 # If CC_HAHA_PUBLIC_URL is already set:
-docker exec -it claude claude-haha server pair
+docker exec -it ccode claude-haha server pair
 
 # Or pass the external URL explicitly (domain, Tailscale IP, or CF Tunnel URL):
-docker exec -it claude claude-haha server pair --public-url https://code.example.com
+docker exec -it ccode claude-haha server pair --public-url https://code.example.com
 ```
 
 Copy the printed `cchaha://connect?url=...#pair=...` string and jump to [Step 5: Pair from your laptop](#pair-from-laptop).
 
 ### Data persistence and upgrades
 
-The main service runs as root. The host directory selected by `CC_HAHA_CONFIG_DIR`, defaulting to `/home/hostfs/xinggui/com/dclaude`, is mounted at `/home/root/.claude` and stores server configuration, access tokens, and session state. Project files are kept in the host directory backing `./workspace`, or the directory selected by `CC_HAHA_WORKSPACE_DIR`. Preserve both locations when backing up or migrating the server. The root user inside the container modifies files in mounted directories: use a dedicated configuration directory and do not mount the host's entire `/root` or `/`. Docker declares `IS_SANDBOX=1` for the CLI's existing root sandbox check. This does not change the default session permission mode; users still control whether to enable bypass mode.
+The main service runs as root. The host directory selected by `CC_HAHA_CONFIG_DIR`, defaulting to `./config`, is mounted at `/root/.claude` and stores server configuration, access tokens, and session state. Project files are kept in the host directory backing `./works`, or the directory selected by `CC_HAHA_WORKSPACE_DIR`. Preserve both locations when backing up or migrating the server. The root user inside the container modifies files in mounted directories: use a dedicated configuration directory and do not mount the host's entire `/root` or `/`. Docker declares `IS_SANDBOX=1` for the CLI's existing root sandbox check. This does not change the default session permission mode; users still control whether to enable bypass mode.
 
 The `cc_haha_config` named volume is no longer used. Back up and copy any existing configuration to the new host directory before switching; changing the mount does not automatically migrate data from the named volume.
 
 ```bash
 # Pull new code, rebuild, and upgrade; the config directory and workspace remain by default
-cd /opt/claude
+cd /opt/ccode
 git pull
 docker compose -f deploy/server/docker-compose.yml up -d --build
 
 # Inspect container health and recent logs
 docker compose -f deploy/server/docker-compose.yml ps
-docker compose -f deploy/server/docker-compose.yml logs --tail=100 claude
+docker compose -f deploy/server/docker-compose.yml logs --tail=100 ccode
 ```
 
 Do not use `rm -rf` to clean up the configuration directory: this deletes server configuration, access tokens, and session state.
@@ -151,16 +151,16 @@ Install directly on the host when you want agents to use existing host Python, C
 
 ```bash
 # Standard installation
-curl -fsSL https://raw.githubusercontent.com/NanmiCoder/cc-haha/main/deploy/server/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/wisestruct/ccode/main/deploy/server/install.sh | bash
 
 # Mainland China VMs: enable --cn mirrors and set your external URL
-curl -fsSL https://raw.githubusercontent.com/NanmiCoder/cc-haha/main/deploy/server/install.sh | bash -s -- \
+curl -fsSL https://raw.githubusercontent.com/wisestruct/ccode/main/deploy/server/install.sh | bash -s -- \
   --cn \
   --public-url https://code.example.com
 ```
 
 :::info Running as `root` and systemd services
-Many cloud VMs default to `root` SSH logins. `install.sh` handles `root` automatically by creating (or reusing) a dedicated non-privileged `cchaha` system account and registering a system-wide `/etc/systemd/system/cc-haha-server.service`. When run as a regular user, it installs a user-level `systemd` service instead. The installer skips building the H5 web bundle by default so installation finishes in just a few minutes.
+Many cloud VMs default to `root` SSH logins. `install.sh` handles `root` automatically by creating (or reusing) a dedicated non-privileged `cchaha` system account and registering a system-wide `/etc/systemd/system/ccode-server.service`. When run as a regular user, it installs a user-level `systemd` service instead. The installer skips building the H5 web bundle by default so installation finishes in just a few minutes.
 :::
 
 Common installer flags:
@@ -168,39 +168,43 @@ Common installer flags:
 | Flag | Purpose |
 |---|---|
 | `--cn` | Use China-friendly `registry.npmmirror.com` for both Bun runtime and npm packages (set `CC_HAHA_REPO_URL=<mirror-url>` beforehand if GitHub cloning is slow) |
-| `--public-url <url>` | Set the external URL embedded in pairing strings (such as `https://code.example.com` or `http://100.x.y.z:3456`) |
+| `--public-url <url>` | Set the external URL embedded in pairing strings (such as `https://code.example.com` or `http://100.x.y.z:6060`) |
 | `--no-browser` | Skip installing headless Chrome / Chromium and CJK fonts (installed by default so Remote Browser Use works out of the box; pass this on ultra-minimal VMs) |
-| `--port <port>` | Override the listening port (default `3456`) |
+| `--port <port>` | Override the listening port (default `6060`) |
 | `--host <host>` | Override the bind address (default `0.0.0.0`; set `127.0.0.1` when fronting with Caddy / Nginx) |
-| `--uninstall` | Stop and remove the registered systemd service and installation directory cleanly |
+| `--workspace-root <dir>` | Set the default remote project workspace |
+| `--install-dir <dir>` | Override the code installation directory; pass the old directory to upgrade it in place |
+| `--uninstall` | Stop and remove old and new services and command shims, delete the selected installation directory, and preserve user configuration and workspace data |
 
 ### 2. Daily operations: pairing, logs, and upgrades
 
 ```bash
 # Generate a 5-minute single-use pairing string
-cc-haha-server pair --public-url http://100.x.y.z:3456
+ccode-server pair --public-url http://100.x.y.z:6060
 
 # Check status and live logs (system service installed as root)
-sudo systemctl status cc-haha-server
-sudo journalctl -u cc-haha-server -f
+sudo systemctl status ccode-server
+sudo journalctl -u ccode-server -f
 
 # For user-level installs, add --user:
-systemctl --user status cc-haha-server
-journalctl --user -u cc-haha-server -f
+systemctl --user status ccode-server
+journalctl --user -u ccode-server -f
 
 # Upgrade in place: re-run the installer to pull updates and restart the service
-curl -fsSL https://raw.githubusercontent.com/NanmiCoder/cc-haha/main/deploy/server/install.sh | bash -s -- --cn
+curl -fsSL https://raw.githubusercontent.com/wisestruct/ccode/main/deploy/server/install.sh | bash -s -- --cn
 ```
+
+Upgrading removes the legacy `cc-haha-server` service and command shim but preserves the old code directory. Pass `--install-dir <old-directory>` to upgrade that directory in place. User configuration and workspace data are not deleted by this upgrade.
 
 ## Cloud Security Groups and OS Firewalls {#firewall}
 
 Cloud providers block inbound traffic by default. **Before opening any port, check which access method you chose:**
 
-:::danger Security boundary: never leave cleartext port 3456 open to 0.0.0.0/0
+:::danger Security boundary: never leave cleartext port 6060 open to 0.0.0.0/0
 A Server Admin Token grants full shell and file execution on the server.
 - **Using Tailscale or Cloudflare Tunnel**: **do not open any inbound port** in your cloud console (skip this section).
-- **Using a domain + Caddy / Nginx HTTPS**: open only **TCP `80`** (ACME certificate verification) and **TCP `443`** (HTTPS), and bind cc-haha to `127.0.0.1:3456`.
-- **Short-lived connectivity test only**: if you temporarily open TCP `3456`, restrict the source CIDR to your own IP (`<your-ip>/32`) and delete the rule as soon as you switch to Tailscale or HTTPS.
+- **Using a domain + Caddy / Nginx HTTPS**: open only **TCP `80`** (ACME certificate verification) and **TCP `443`** (HTTPS), and bind cc-haha to `127.0.0.1:6060`.
+- **Short-lived connectivity test only**: if you temporarily open TCP `6060`, restrict the source CIDR to your own IP (`<your-ip>/32`) and delete the rule as soon as you switch to Tailscale or HTTPS.
 :::
 
 ### Tencent Cloud Lighthouse
@@ -209,17 +213,17 @@ A Server Admin Token grants full shell and file execution on the server.
 2. Switch to the **Firewall** tab and click **Add Rule**.
 3. Fill in:
    - **Application Type**: Custom
-   - **Source**: `0.0.0.0/0` for `80,443` (or `<your-ip>/32` for temporary `3456` testing)
+   - **Source**: `0.0.0.0/0` for `80,443` (or `<your-ip>/32` for temporary `6060` testing)
    - **Protocol**: `TCP`
-   - **Port**: `80,443` for HTTPS (or `3456` for temporary testing)
+   - **Port**: `80,443` for HTTPS (or `6060` for temporary testing)
    - **Action**: Allow
 
 ### Tencent Cloud CVM
 
 1. Open **CVM → Instances**, click your instance ID, open the **Security Groups** tab, and click the attached security group name.
 2. Under **Inbound Rules**, click **Add Rule**:
-   - **Source**: `0.0.0.0/0` (for `80,443`) or `<your-ip>/32` (for temporary `3456` testing)
-   - **Protocol & Port**: `TCP:80,443` (or temporary `TCP:3456`)
+   - **Source**: `0.0.0.0/0` (for `80,443`) or `<your-ip>/32` (for temporary `6060` testing)
+   - **Protocol & Port**: `TCP:80,443` (or temporary `TCP:6060`)
    - **Policy**: Allow, then save.
 
 ### Alibaba Cloud ECS / Simple Application Server
@@ -227,7 +231,7 @@ A Server Admin Token grants full shell and file execution on the server.
 - **Alibaba Cloud ECS**:
   1. Open **ECS → Instances**, choose **More → Network and Security Group → Configure Security Group** on your instance.
   2. Click **Configure Rules** on the security group, switch to **Inbound**, and click **Add Rule**.
-  3. Set **Action** to `Allow`, **Protocol Type** to `Custom TCP`, **Port Range** to `80/80` and `443/443` (two rules; or `3456/3456` for temporary testing), and **Authorization Object** to `0.0.0.0/0` (or `<your-ip>/32` for temporary `3456` testing), then click **Save**.
+  3. Set **Action** to `Allow`, **Protocol Type** to `Custom TCP`, **Port Range** to `80/80` and `443/443` (two rules; or `6060/6060` for temporary testing), and **Authorization Object** to `0.0.0.0/0` (or `<your-ip>/32` for temporary `6060` testing), then click **Save**.
 - **Simple Application Server**: open the instance → **Security → Firewall** → **Add Rule** with the same ports.
 
 ### Check Linux host firewall (UFW / firewalld)
@@ -239,8 +243,8 @@ Even after opening the cloud security group, an active OS firewall can still dro
 sudo ufw status
 sudo ufw allow 80/tcp
 sudo ufw allow 443/tcp
-# For Tailscale-only access without exposing public 3456:
-sudo ufw allow in on tailscale0 to any port 3456 proto tcp
+# For Tailscale-only access without exposing public 6060:
+sudo ufw allow in on tailscale0 to any port 6060 proto tcp
 
 # Alibaba Cloud Linux / CentOS / Rocky (firewalld)
 sudo firewall-cmd --state

@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import '@testing-library/jest-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useSettingsStore } from '../stores/settingsStore'
+import { useServerConnectionStore } from '../stores/serverConnectionStore'
 import { useUIStore } from '../stores/uiStore'
 import { destroyTerminalRuntime, getTerminalRuntime } from '../lib/terminalRuntime'
 import { browserHost } from '../lib/desktopHost/browserHost'
@@ -650,7 +651,40 @@ describe('TerminalSettings', () => {
     destroyTerminalRuntime('theme-runtime')
   })
 
-  it('shows Windows-only startup shell controls in settings mode', () => {
+  it('offers Linux shells instead of saved Windows presets and saves absolute paths', async () => {
+    vi.spyOn(navigator, 'platform', 'get').mockReturnValue('Linux x86_64')
+    useSettingsStore.setState({
+      desktopTerminal: { startupShell: 'cmd', customShellPath: '', fontFamily: '', fontSize: 13 },
+    })
+    render(<TerminalSettings showPreferences />)
+    fireEvent.click(screen.getByRole('button', { name: 'System default' }))
+    expect(screen.queryByText('Command Prompt')).not.toBeInTheDocument()
+    fireEvent.click(await screen.findByText('Custom executable'))
+    const input = screen.getByRole('textbox', { name: 'Custom shell path' })
+    const save = screen.getByRole('button', { name: 'Save shell' })
+    fireEvent.change(input, { target: { value: 'bin/bash' } })
+    fireEvent.click(save)
+    expect(useSettingsStore.getState().setDesktopTerminal).not.toHaveBeenCalled()
+    fireEvent.change(input, { target: { value: ' /bin/bash ' } })
+    fireEvent.click(save)
+    await waitFor(() => expect(useSettingsStore.getState().setDesktopTerminal).toHaveBeenCalledWith({
+      startupShell: 'custom', customShellPath: '/bin/bash',
+    }))
+  })
+
+  it('uses the Ubuntu host platform even in a Windows browser', () => {
+    vi.spyOn(navigator, 'platform', 'get').mockReturnValue('Win32')
+    const { hostInfo } = useServerConnectionStore.getState()
+    useServerConnectionStore.setState({ hostInfo: { platform: 'linux', hostname: 'ubuntu', arch: 'x64' } })
+    try {
+      render(<TerminalSettings showPreferences />)
+      expect(screen.getByText(/\$SHELL.*\/bin\/bash/)).toBeInTheDocument()
+    } finally {
+      act(() => useServerConnectionStore.setState({ hostInfo }))
+    }
+  })
+
+  it('shows Windows startup shell controls in settings mode', () => {
     vi.stubGlobal('navigator', {
       ...navigator,
       platform: 'Win32',

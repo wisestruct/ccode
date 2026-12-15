@@ -4,27 +4,27 @@ set -euo pipefail
 # CC-Haha Standalone Server one-command installer (Ubuntu/Debian/Alibaba Cloud Linux/CentOS/Rocky & macOS)
 #
 # Usage:
-#   curl -fsSL https://raw.githubusercontent.com/NanmiCoder/cc-haha/main/deploy/server/install.sh | bash
-#   curl -fsSL https://raw.githubusercontent.com/NanmiCoder/cc-haha/main/deploy/server/install.sh | bash -s -- --cn --public-url https://code.example.com
+#   curl -fsSL https://raw.githubusercontent.com/wisestruct/ccode/main/deploy/server/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/wisestruct/ccode/main/deploy/server/install.sh | bash -s -- --cn --public-url https://code.example.com
 #
 # Options:
 #   --cn                   Use China-friendly npmmirror registry for Bun runtime & npm packages (honors CC_HAHA_REPO_URL / CC_HAHA_BUN_INSTALL_URL)
 #   --public-url <url>     Advertised public/domain URL for pairing connect URIs (sets CC_HAHA_PUBLIC_URL)
-#   --port <port>          Listen port (default: 3456)
+#   --port <port>          Listen port (default: 6060)
 #   --host <host>          Bind address (default: 0.0.0.0)
-#   --workspace-root <dir> Default remote workspace root
+#   --workspace-root <dir> Default remote works root
 #   --install-dir <dir>    Install directory override
 #   --with-browser         Install headless Chrome/Chromium + CJK fonts for remote Browser Use (default)
 #   --no-browser           Skip Chrome/Chromium + CJK fonts installation (lighter footprint on small VPS)
 #   --with-h5              Also build desktop/H5 static web bundle (requires Node >= 20 & >= 4GB RAM)
 #   --no-service           Skip systemd / launchd service registration
-#   --uninstall            Stop & remove CC-Haha Server service, shims, and app files (keeps ~/.claude & workspace)
+#   --uninstall            Stop & remove CC-Haha Server service, shims, and app files (keeps ~/.claude & works)
 #   -h, --help             Show this help message
 #
 # Optional environment variables:
-#   CC_HAHA_INSTALL_DIR     Install location (default: /opt/cc-haha-server as root, ~/.local/share/cc-haha-server as user)
+#   CC_HAHA_INSTALL_DIR     Install location (default: /opt/ccode-server as root, ~/.local/share/ccode-server as user)
 #   CC_HAHA_WORKSPACE_ROOT  Default remote project root (default: /home/cchaha/projects as root, ~/projects as user)
-#   CC_HAHA_PORT            Listen port (default: 3456)
+#   CC_HAHA_PORT            Listen port (default: 6060)
 #   CC_HAHA_HOST            Bind address (default: 0.0.0.0)
 #   CC_HAHA_PUBLIC_URL      Public/domain base URL embedded into pairing connect URIs
 #   CC_HAHA_REPO_URL        Git repository URL override (useful for China mirrors)
@@ -36,7 +36,7 @@ set -euo pipefail
 #   CC_HAHA_NO_SERVICE      Set to 1 to skip systemd/launchd service registration
 #   CC_HAHA_USER            Dedicated Linux system user when run as root (default: cchaha)
 
-REPO_URL="${CC_HAHA_REPO_URL:-https://github.com/NanmiCoder/cc-haha.git}"
+REPO_URL="${CC_HAHA_REPO_URL:-https://github.com/wisestruct/ccode.git}"
 BUN_INSTALL_URL_EXPLICIT=0
 if [ -n "${CC_HAHA_BUN_INSTALL_URL:-}" ]; then
   BUN_INSTALL_URL_EXPLICIT=1
@@ -45,7 +45,7 @@ BUN_INSTALL_URL="${CC_HAHA_BUN_INSTALL_URL:-https://bun.sh/install}"
 BUN_VERSION="${CC_HAHA_BUN_VERSION:-1.4.3}"
 INSTALL_DIR="${CC_HAHA_INSTALL_DIR:-}"
 WORKSPACE_ROOT="${CC_HAHA_WORKSPACE_ROOT:-}"
-PORT="${CC_HAHA_PORT:-3456}"
+PORT="${CC_HAHA_PORT:-6060}"
 HOST="${CC_HAHA_HOST:-0.0.0.0}"
 PUBLIC_URL="${CC_HAHA_PUBLIC_URL:-}"
 CN_MIRROR="${CC_HAHA_CN_MIRROR:-0}"
@@ -55,9 +55,9 @@ NO_SERVICE="${CC_HAHA_NO_SERVICE:-0}"
 RUN_USER="${CC_HAHA_USER:-cchaha}"
 UNINSTALL=0
 
-log()  { printf '\033[1;34m[cc-haha]\033[0m %s\n' "$*"; }
-warn() { printf '\033[1;33m[cc-haha]\033[0m %s\n' "$*"; }
-err()  { printf '\033[1;31m[cc-haha]\033[0m %s\n' "$*" >&2; }
+log()  { printf '\033[1;34m[ccode]\033[0m %s\n' "$*"; }
+warn() { printf '\033[1;33m[ccode]\033[0m %s\n' "$*"; }
+err()  { printf '\033[1;31m[ccode]\033[0m %s\n' "$*" >&2; }
 
 show_help() {
   sed -n '3,38p' "$0" | sed 's/^# \{0,1\}//'
@@ -108,13 +108,13 @@ fi
 if [ "$IS_ROOT" -eq 1 ]; then
   TARGET_USER="$RUN_USER"
   TARGET_HOME="/home/${TARGET_USER}"
-  INSTALL_DIR="${INSTALL_DIR:-/opt/cc-haha-server}"
+  INSTALL_DIR="${INSTALL_DIR:-/opt/ccode-server}"
   WORKSPACE_ROOT="${WORKSPACE_ROOT:-${TARGET_HOME}/projects}"
   BIN_DIR="/usr/local/bin"
 else
   TARGET_USER="$(whoami)"
   TARGET_HOME="$HOME"
-  INSTALL_DIR="${INSTALL_DIR:-$HOME/.local/share/cc-haha-server}"
+  INSTALL_DIR="${INSTALL_DIR:-$HOME/.local/share/ccode-server}"
   WORKSPACE_ROOT="${WORKSPACE_ROOT:-$HOME/projects}"
   BIN_DIR="$HOME/.local/bin"
 fi
@@ -157,20 +157,43 @@ run_as_target() {
   fi
 }
 
+remove_systemd_service() {
+  local unit_path="$1"
+  shift
+  [ -f "$unit_path" ] || return 0
+  systemctl "$@" disable --now "${unit_path##*/}" 2>/dev/null || true
+  rm -f "$unit_path" 2>/dev/null || run_priv rm -f "$unit_path"
+  systemctl "$@" daemon-reload 2>/dev/null || true
+  log "Removed systemd service: $unit_path"
+}
+
+remove_legacy_install() {
+  if [ "$OS" = "Linux" ] && command -v systemctl >/dev/null 2>&1; then
+    if [ "$IS_ROOT" -eq 1 ]; then
+      remove_systemd_service /etc/systemd/system/cc-haha-server.service
+    else
+      remove_systemd_service "$HOME/.config/systemd/user/cc-haha-server.service" --user
+    fi
+  fi
+  rm -f "${BIN_DIR}/cc-haha-server" 2>/dev/null || \
+    run_priv rm -f "${BIN_DIR}/cc-haha-server" 2>/dev/null || true
+
+  local legacy_dir="$HOME/.local/share/cc-haha-server"
+  if [ "$IS_ROOT" -eq 1 ]; then
+    legacy_dir="/opt/cc-haha-server"
+  fi
+  if [ -d "$legacy_dir" ] && [ "$INSTALL_DIR" != "$legacy_dir" ]; then
+    warn "Legacy installation preserved at ${legacy_dir}; pass --install-dir ${legacy_dir} to upgrade it in place."
+  fi
+}
+
 do_uninstall() {
   log "Uninstalling CC-Haha Standalone Server..."
   if [ "$OS" = "Linux" ] && command -v systemctl >/dev/null 2>&1; then
-    if [ -f /etc/systemd/system/cc-haha-server.service ]; then
-      run_priv systemctl disable --now cc-haha-server.service 2>/dev/null || true
-      run_priv rm -f /etc/systemd/system/cc-haha-server.service
-      run_priv systemctl daemon-reload 2>/dev/null || true
-      log "Removed system systemd service: /etc/systemd/system/cc-haha-server.service"
-    fi
-    if [ "$IS_ROOT" -eq 0 ] && [ -f "$HOME/.config/systemd/user/cc-haha-server.service" ]; then
-      systemctl --user disable --now cc-haha-server.service 2>/dev/null || true
-      rm -f "$HOME/.config/systemd/user/cc-haha-server.service"
-      systemctl --user daemon-reload 2>/dev/null || true
-      log "Removed user systemd service: $HOME/.config/systemd/user/cc-haha-server.service"
+    if [ "$IS_ROOT" -eq 1 ]; then
+      remove_systemd_service /etc/systemd/system/ccode-server.service
+    else
+      remove_systemd_service "$HOME/.config/systemd/user/ccode-server.service" --user
     fi
   elif [ "$OS" = "Darwin" ]; then
     local plist_path="$HOME/Library/LaunchAgents/dev.cchaha.server.plist"
@@ -181,8 +204,9 @@ do_uninstall() {
     fi
   fi
 
-  rm -f "${BIN_DIR}/cc-haha-server" "${BIN_DIR}/claude-haha" 2>/dev/null || \
-    run_priv rm -f "${BIN_DIR}/cc-haha-server" "${BIN_DIR}/claude-haha" 2>/dev/null || true
+  remove_legacy_install
+  rm -f "${BIN_DIR}/ccode-server" "${BIN_DIR}/claude-haha" 2>/dev/null || \
+    run_priv rm -f "${BIN_DIR}/ccode-server" "${BIN_DIR}/claude-haha" 2>/dev/null || true
   if [ -d "$INSTALL_DIR" ]; then
     rm -rf "$INSTALL_DIR" 2>/dev/null || run_priv rm -rf "$INSTALL_DIR"
     log "Removed installation directory: $INSTALL_DIR"
@@ -213,9 +237,9 @@ ensure_target_user() {
     if [ -z "$TARGET_HOME" ]; then
       TARGET_HOME="/home/${TARGET_USER}"
     fi
-    mkdir -p "$TARGET_HOME" "$TARGET_HOME/.claude" "$WORKSPACE_ROOT"
+    mkdir -p "$TARGET_HOME" "$TARGET_HOME/.claude"
     chown "${TARGET_USER}:${TARGET_USER}" "$TARGET_HOME"
-    chown -R "${TARGET_USER}:${TARGET_USER}" "$TARGET_HOME/.claude" "$WORKSPACE_ROOT"
+    chown -R "${TARGET_USER}:${TARGET_USER}" "$TARGET_HOME/.claude"
   fi
 }
 
@@ -346,7 +370,7 @@ install_linux_browser() {
       x86_64|amd64)
         log "Installing Google Chrome (.deb) for remote Browser Use..."
         local tmp_deb
-        tmp_deb="$(mktemp /tmp/cc-haha-chrome.XXXXXX.deb)"
+        tmp_deb="$(mktemp /tmp/ccode-chrome.XXXXXX.deb)"
         if curl -fsSL --connect-timeout 15 --max-time 180 \
           "https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb" \
           -o "$tmp_deb"; then
@@ -395,7 +419,7 @@ install_linux_browser() {
     case "$ARCH" in
       x86_64|amd64)
         local tmp_rpm
-        tmp_rpm="$(mktemp /tmp/cc-haha-chrome.XXXXXX.rpm)"
+        tmp_rpm="$(mktemp /tmp/ccode-chrome.XXXXXX.rpm)"
         if curl -fsSL --connect-timeout 15 --max-time 180 \
           "https://dl.google.com/linux/direct/google-chrome-stable_current_x86_64.rpm" \
           -o "$tmp_rpm"; then
@@ -521,10 +545,17 @@ if [ "$OS" = "Linux" ]; then
 fi
 ensure_bun
 
-mkdir -p "$WORKSPACE_ROOT" "$(dirname "$INSTALL_DIR")"
+mkdir -p "$(dirname "$INSTALL_DIR")"
 if [ "$IS_ROOT" -eq 1 ]; then
   mkdir -p "$INSTALL_DIR"
-  chown -R "${TARGET_USER}:${TARGET_USER}" "$INSTALL_DIR" "$WORKSPACE_ROOT"
+  chown -R "${TARGET_USER}:${TARGET_USER}" "$INSTALL_DIR"
+fi
+if [ ! -d "$WORKSPACE_ROOT" ]; then
+  mkdir -p -- "$(dirname -- "$WORKSPACE_ROOT")"
+  mkdir -- "$WORKSPACE_ROOT"
+  if [ "$IS_ROOT" -eq 1 ]; then
+    chown -h "${TARGET_USER}:${TARGET_USER}" "$WORKSPACE_ROOT"
+  fi
 fi
 
 if [ -d "$INSTALL_DIR/.git" ]; then
@@ -576,17 +607,16 @@ fi
 
 APP_VERSION="$(run_as_target "$BUN_BIN" -e "console.log(require('${INSTALL_DIR}/desktop/package.json').version)" 2>/dev/null || echo '0.9.3')"
 
-# Install convenient CLI shims: claude-haha and cc-haha-server
+# Install convenient CLI shims: claude-haha and ccode-server
 mkdir -p "$BIN_DIR"
-if [ "$IS_ROOT" -eq 1 ]; then
-  cat > "${BIN_DIR}/claude-haha" <<EOF
+cat > "${BIN_DIR}/claude-haha" <<EOF
 #!/usr/bin/env bash
 set -euo pipefail
 export APP_VERSION="${APP_VERSION}"
 export CLAUDE_CONFIG_DIR="${TARGET_HOME}/.claude"
 export SERVER_PORT="\${SERVER_PORT:-${PORT}}"
 ${PUBLIC_URL:+export CC_HAHA_PUBLIC_URL="\${CC_HAHA_PUBLIC_URL:-${PUBLIC_URL}}"}
-if [ "\$(id -u)" -eq 0 ]; then
+if [ "${IS_ROOT}" -eq 1 ] && [ "\$(id -u)" -eq 0 ]; then
   if ! runuser -u "${TARGET_USER}" -- test -x "\$PWD" 2>/dev/null; then
     cd "${TARGET_HOME}" 2>/dev/null || cd "${INSTALL_DIR}"
   fi
@@ -612,45 +642,36 @@ if [ "\$(id -u)" -eq 0 ]; then
 fi
 exec "${BUN_BIN}" --no-env-file run "${INSTALL_DIR}/bin/claude-haha" "\$@"
 EOF
-  chmod 0755 "${BIN_DIR}/claude-haha"
+chmod 0755 "${BIN_DIR}/claude-haha"
 
-  cat > "${BIN_DIR}/cc-haha-server" <<EOF
+cat > "${BIN_DIR}/ccode-server" <<EOF
 #!/usr/bin/env bash
 set -euo pipefail
 exec "${BIN_DIR}/claude-haha" server "\$@"
 EOF
-  chmod 0755 "${BIN_DIR}/cc-haha-server"
-else
-  cat > "${BIN_DIR}/claude-haha" <<EOF
-#!/usr/bin/env bash
-set -euo pipefail
-export APP_VERSION="${APP_VERSION}"
-export SERVER_PORT="\${SERVER_PORT:-${PORT}}"
-${PUBLIC_URL:+export CC_HAHA_PUBLIC_URL="\${CC_HAHA_PUBLIC_URL:-${PUBLIC_URL}}"}
-exec "${BUN_BIN}" --no-env-file run "${INSTALL_DIR}/bin/claude-haha" "\$@"
-EOF
-  chmod +x "${BIN_DIR}/claude-haha"
+chmod 0755 "${BIN_DIR}/ccode-server"
 
-  cat > "${BIN_DIR}/cc-haha-server" <<EOF
-#!/usr/bin/env bash
-set -euo pipefail
-exec "${BIN_DIR}/claude-haha" server "\$@"
-EOF
-  chmod +x "${BIN_DIR}/cc-haha-server"
-
+if [ "$IS_ROOT" -eq 0 ]; then
   case ":${PATH}:" in
     *":${BIN_DIR}:"*) ;;
-    *) log "Note: add ${BIN_DIR} to your PATH (e.g. export PATH=\"\$HOME/.local/bin:\$PATH\") to run claude-haha / cc-haha-server directly." ;;
+    *) log "Note: add ${BIN_DIR} to your PATH (e.g. export PATH=\"\$HOME/.local/bin:\$PATH\") to run claude-haha / ccode-server directly." ;;
   esac
 fi
 
 check_port_conflict() {
   local service_active=0
+  local service
+  local systemctl_args=()
+  if [ "$IS_ROOT" -eq 0 ]; then
+    systemctl_args=(--user)
+  fi
   if [ "$OS" = "Linux" ] && command -v systemctl >/dev/null 2>&1; then
-    if systemctl is-active --quiet cc-haha-server.service 2>/dev/null || \
-       ([ "$IS_ROOT" -eq 0 ] && systemctl --user is-active --quiet cc-haha-server.service 2>/dev/null); then
-      service_active=1
-    fi
+    for service in ccode-server.service cc-haha-server.service; do
+      if systemctl "${systemctl_args[@]}" is-active --quiet "$service" 2>/dev/null; then
+        service_active=1
+        break
+      fi
+    done
   fi
   if [ "$service_active" -eq 1 ]; then
     return 0
@@ -672,6 +693,7 @@ check_port_conflict() {
   fi
 }
 
+remove_legacy_install
 check_port_conflict
 
 START_EXTRA_ARGS=""
@@ -679,24 +701,25 @@ if [ -n "$PUBLIC_URL" ]; then
   START_EXTRA_ARGS=" --public-url ${PUBLIC_URL}"
 fi
 
-register_system_systemd_service() {
-  if ! command -v systemctl >/dev/null 2>&1; then
-    return 1
+write_systemd_unit() {
+  local scope="$1"
+  local identity=""
+  local network="After=network-online.target"
+  local wanted_by="default.target"
+  if [ "$scope" = "system" ]; then
+    printf -v identity 'User=%s\nGroup=%s\n' "$TARGET_USER" "$TARGET_USER"
+    network="${network}"$'\nWants=network-online.target'
+    wanted_by="multi-user.target"
   fi
-  local unit_path="/etc/systemd/system/cc-haha-server.service"
-  local tmp_unit
-  tmp_unit="$(mktemp)"
-  cat > "$tmp_unit" <<EOF
+
+  cat <<EOF
 [Unit]
 Description=CC-Haha Standalone Server
-After=network-online.target
-Wants=network-online.target
+${network}
 
 [Service]
 Type=simple
-User=${TARGET_USER}
-Group=${TARGET_USER}
-WorkingDirectory=${INSTALL_DIR}
+${identity}WorkingDirectory=${INSTALL_DIR}
 Environment=NODE_ENV=production
 Environment=HOME=${TARGET_HOME}
 Environment=APP_VERSION=${APP_VERSION}
@@ -713,61 +736,47 @@ NoNewPrivileges=true
 PrivateTmp=true
 
 [Install]
-WantedBy=multi-user.target
+WantedBy=${wanted_by}
 EOF
-  run_priv mv "$tmp_unit" "$unit_path"
-  run_priv chmod 0644 "$unit_path"
-  run_priv systemctl daemon-reload
-  run_priv systemctl enable cc-haha-server.service
-  run_priv systemctl restart cc-haha-server.service
+}
+
+register_system_systemd_service() {
+  command -v systemctl >/dev/null 2>&1 || return 1
+  local unit_path="/etc/systemd/system/ccode-server.service"
+  local tmp_unit
+  tmp_unit="$(mktemp)" || return 1
+  write_systemd_unit system > "$tmp_unit" || return 1
+  run_priv mv "$tmp_unit" "$unit_path" || return 1
+  run_priv chmod 0644 "$unit_path" || return 1
+  run_priv systemctl daemon-reload || return 1
+  run_priv systemctl enable ccode-server.service || return 1
+  run_priv systemctl restart ccode-server.service || return 1
+  SERVICE_IS_USER=0
   log "System systemd service enabled & restarted: ${unit_path} (running as ${TARGET_USER})"
-  return 0
 }
 
 register_user_systemd_service() {
-  if ! command -v systemctl >/dev/null 2>&1; then
-    return 1
-  fi
+  command -v systemctl >/dev/null 2>&1 || return 1
   if ! systemctl --user show-environment >/dev/null 2>&1; then
     warn "systemd --user bus is unavailable in this shell session (common under su/root or non-login SSH)."
     if command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then
-      log "Falling back to system-level /etc/systemd/system/cc-haha-server.service..."
+      log "Falling back to system-level /etc/systemd/system/ccode-server.service..."
       register_system_systemd_service
-      return $?
+      return
     fi
     return 1
   fi
-  local user_unit_dir="$HOME/.config/systemd/user"
-  mkdir -p "$user_unit_dir"
-  cat > "$user_unit_dir/cc-haha-server.service" <<EOF
-[Unit]
-Description=CC-Haha Standalone Server
-After=network-online.target
-
-[Service]
-Type=simple
-WorkingDirectory=${INSTALL_DIR}
-Environment=NODE_ENV=production
-Environment=HOME=${TARGET_HOME}
-Environment=APP_VERSION=${APP_VERSION}
-Environment=CC_HAHA_SERVER_MODE=remote
-${PUBLIC_URL:+Environment=CC_HAHA_PUBLIC_URL=${PUBLIC_URL}}
-Environment=PATH=$(dirname "$BUN_BIN"):/usr/local/bin:/usr/bin:/bin
-ExecStart=${BUN_BIN} --no-env-file run ${INSTALL_DIR}/bin/claude-haha server start --host ${HOST} --port ${PORT} --workspace-root ${WORKSPACE_ROOT}${START_EXTRA_ARGS}
-Restart=always
-RestartSec=3
-
-[Install]
-WantedBy=default.target
-EOF
-  systemctl --user daemon-reload
-  systemctl --user enable cc-haha-server.service
-  systemctl --user restart cc-haha-server.service
+  local unit_path="$HOME/.config/systemd/user/ccode-server.service"
+  mkdir -p "${unit_path%/*}" || return 1
+  write_systemd_unit user > "$unit_path" || return 1
+  systemctl --user daemon-reload || return 1
+  systemctl --user enable ccode-server.service || return 1
+  systemctl --user restart ccode-server.service || return 1
+  SERVICE_IS_USER=1
   if command -v loginctl >/dev/null 2>&1; then
     loginctl enable-linger "$(whoami)" 2>/dev/null || warn "Could not enable systemd user linger; run 'sudo loginctl enable-linger $(whoami)' so the server stays running after SSH logout."
   fi
-  log "systemd user service enabled & restarted: cc-haha-server.service"
-  return 0
+  log "systemd user service enabled & restarted: ccode-server.service"
 }
 
 register_launchd_service() {
@@ -811,6 +820,10 @@ ${extra_args_xml}
   <dict>
     <key>NODE_ENV</key>
     <string>production</string>
+    <key>HOME</key>
+    <string>${HOME}</string>
+    <key>CLAUDE_CONFIG_DIR</key>
+    <string>${HOME}/.claude</string>
     <key>APP_VERSION</key>
     <string>${APP_VERSION}</string>
     <key>CC_HAHA_SERVER_MODE</key>
@@ -824,28 +837,33 @@ ${extra_env_xml}
   <key>KeepAlive</key>
   <true/>
   <key>StandardOutPath</key>
-  <string>${HOME}/Library/Logs/cc-haha-server.log</string>
+  <string>${HOME}/Library/Logs/ccode-server.log</string>
   <key>StandardErrorPath</key>
-  <string>${HOME}/Library/Logs/cc-haha-server.err.log</string>
+  <string>${HOME}/Library/Logs/ccode-server.err.log</string>
 </dict>
 </plist>
 EOF
   launchctl unload "$plist_path" 2>/dev/null || true
-  launchctl load -w "$plist_path"
+  launchctl load -w "$plist_path" || return 1
   log "launchd agent loaded: $plist_path"
   return 0
 }
 
 SERVICE_STARTED=0
+SERVICE_IS_USER=0
 if [ "$NO_SERVICE" != "1" ]; then
   if [ "$OS" = "Linux" ]; then
     if [ "$IS_ROOT" -eq 1 ]; then
-      register_system_systemd_service && SERVICE_STARTED=1 || true
+      register_system_systemd_service && SERVICE_STARTED=1
     else
-      register_user_systemd_service && SERVICE_STARTED=1 || true
+      register_user_systemd_service && SERVICE_STARTED=1
     fi
   elif [ "$OS" = "Darwin" ]; then
-    register_launchd_service && SERVICE_STARTED=1 || true
+    register_launchd_service && SERVICE_STARTED=1
+  fi
+  if [ "$SERVICE_STARTED" -ne 1 ]; then
+    err "Failed to register the server service. Fix the service error, or use --no-service for a manual installation."
+    exit 1
   fi
 fi
 
@@ -866,22 +884,25 @@ if [ "$SERVICE_STARTED" -eq 1 ]; then
     if [ -n "$PUBLIC_URL" ]; then
       PAIR_ARGS+=(--public-url "$PUBLIC_URL")
     fi
-    if ! "${BIN_DIR}/cc-haha-server" pair "${PAIR_ARGS[@]}"; then
-      warn "Could not generate pairing string automatically; run '${BIN_DIR}/cc-haha-server pair' manually."
+    if ! "${BIN_DIR}/ccode-server" pair "${PAIR_ARGS[@]}"; then
+      warn "Could not generate pairing string automatically; run '${BIN_DIR}/ccode-server pair' manually."
     fi
   else
     err "Server service was started but http://127.0.0.1:${PORT}/health did not respond within 15s."
     if [ "$OS" = "Linux" ]; then
-      if [ "$IS_ROOT" -eq 1 ]; then
-        err "Inspect logs with: journalctl -u cc-haha-server.service -n 50 --no-pager"
+      if [ "$SERVICE_IS_USER" -eq 1 ]; then
+        err "Inspect logs with: journalctl --user -u ccode-server.service -n 50 --no-pager"
       else
-        err "Inspect logs with: journalctl --user -u cc-haha-server.service -n 50 --no-pager"
+        err "Inspect logs with: journalctl -u ccode-server.service -n 50 --no-pager"
       fi
+    else
+      err "Inspect logs in ${HOME}/Library/Logs/ccode-server.err.log"
     fi
+    exit 1
   fi
 else
   log "Installation complete. Start manually with:"
-  echo "  ${BIN_DIR}/cc-haha-server start --host ${HOST} --port ${PORT} --workspace-root ${WORKSPACE_ROOT}${START_EXTRA_ARGS}"
+  echo "  ${BIN_DIR}/ccode-server start --host ${HOST} --port ${PORT} --workspace-root ${WORKSPACE_ROOT}${START_EXTRA_ARGS}"
 fi
 
 if [ "$OS" = "Linux" ]; then

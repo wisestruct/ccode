@@ -85,3 +85,7 @@ graphify-out/
 
 # Computer Use native helper build output (SwiftPM)
 native/cu-helper/.build/
+
+/deploy/server/root
+/deploy/server/config/
+/deploy/server/works/
