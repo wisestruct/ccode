@@ -4,7 +4,7 @@
 node_modules
 openspec
 .DS_Store
-
+nomachine*.deb
 # Computer Use runtime (auto-generated)
 .runtime/
 extracted-natives/
