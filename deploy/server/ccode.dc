@@ -1,11 +1,10 @@
 # syntax=docker/dockerfile:1.19
 # 在原 gdesk 构建上下文（包含 root、localtime、tools、scripts、uv.sh）执行；更换 root 后加 --no-cache-filter runtime。
-# docker build --progress=plain -t ccodem:latest --secret id=root,src=./root \
-#   --build-context ccode=/home/hostfs/xinggui/survey/study/ccode/build/ccode -f ccode.dc .
+# docker build --progress=plain -t ccodem:latest --secret id=root,src=./root --build-context ccode=/home/hostfs/xinggui/survey/study/ccode/build/ccode -f ccode.dc .
 # mkdir -p /home/hostfs/common/app/conda
 # cp /usr/local/conda/envs /home/hostfs/common/app/conda/envs/ -rf;cp /usr/local/conda/pkgs  /home/hostfs/common/app/conda/pkgs/ -rf
 # mkdir -p /home/hostfs/common/app/hatch
-# docker run -itd -p 2120:22 -p 4400:4000 -p 6060:6060 -p 9611-9620:9611-9620 --gpus all -v /opt/hostfs:/home/hostfs -v /home/hostfs/xinggui/com/data/dccode:/root/.claude --restart=always --shm-size=16g --hostname=ccode --name=ccode ccodem
+# docker run -itd -p 2120:22 -p 4400:4000 -p 6060:6060 -p 9611-9620:9611-9620 --gpus all -v /opt/hostfs:/home/hostfs -v /home/hostfs/xinggui/com/data/dkimi:/root/.kimi-code -v /home/hostfs/xinggui/com/data/dccode:/root/.claude --restart=always --shm-size=16g --hostname=ccode --name=ccode ccodem
 # docker exec gdeskc claude-haha server token create --name web-browser
 # docker pull docker.m.daocloud.io/nvidia/cuda:13.3.0-devel-ubuntu26.04
 # 默认 NoMachine + XFCE。运行时 --gpus all -e GDESK_DISPLAY_BACKEND=nvidia 强制硬件渲染；auto 允许回退 Xvfb。
@@ -96,7 +95,7 @@ RUN mkdir -p /app/desktop/dist && \
 
 FROM nvidia/cuda:13.3.0-devel-ubuntu26.04 AS runtime
 ARG APP_VERSION=0.9.3-docker
-ARG INSTALL_CHROMIUM=0
+ARG INSTALL_CHROMIUM=1
 ENV DEBIAN_FRONTEND=noninteractive
 RUN --mount=type=secret,id=root,required=true chpasswd < /run/secrets/root
 
@@ -219,6 +218,14 @@ server_bin="${CCODE_SERVER_BIN:-/usr/local/bin/claude-server}"
 
 if [[ "${1:-}" =~ ^(-h|--help)$ ]]; then
   exec "$desktop_entrypoint" "$@"
+fi
+
+# gdesk0 exports these only in its own child process. Managed Chrome inherits
+# the Server environment, so the NoMachine display credentials must be set
+# before either process starts.
+if [[ "$CCODE_DESKTOP_BACKEND" == 'nomachine' ]]; then
+  export DISPLAY="${DISPLAY:-:1}"
+  export XAUTHORITY="${XAUTHORITY:-/run/gdesk/Xauthority}"
 fi
 
 "$server_bin" start \
