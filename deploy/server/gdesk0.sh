@@ -251,6 +251,8 @@ start_desktop() {
   runuser -u "$user" -- env DISPLAY="$DISPLAY" XAUTHORITY="$XAUTHORITY" \
     xauth -f "$XAUTHORITY" add "$DISPLAY" . "$(mcookie)"
   start_display
+  runuser -u "$user" -- env DISPLAY="$DISPLAY" XAUTHORITY="$XAUTHORITY" \
+    xhost +SI:localuser:nx
   [[ -S /run/dbus/system_bus_socket ]] || fail 'D-Bus not ready'
   xset -display "$DISPLAY" s off
   xset -display "$DISPLAY" s noblank

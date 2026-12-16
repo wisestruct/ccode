@@ -1,5 +1,6 @@
 # GNOTES:
 docker exec ccode claude-haha server token create --name web-browser
+docker builder prune -a
 
 # cc-haha
 

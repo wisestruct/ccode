@@ -5,7 +5,7 @@
 # mkdir -p /home/hostfs/common/app/conda
 # cp /usr/local/conda/envs /home/hostfs/common/app/conda/envs/ -rf;cp /usr/local/conda/pkgs  /home/hostfs/common/app/conda/pkgs/ -rf
 # mkdir -p /home/hostfs/common/app/hatch
-# docker run -itd -p 2022:22 -p 4000:4000 -p 127.0.0.1:6060:6060 -p 9611-9620:9611-9620 --gpus all -v /opt/hostfs:/home/hostfs -v gdeskc-config:/root/.claude --restart=always --shm-size=16g --hostname=gdeskc --name=gdeskc ccodem:latest
+# docker run -itd -p 2120:22 -p 4400:4000 -p 6060:6060 -p 9611-9620:9611-9620 --gpus all -v /opt/hostfs:/home/hostfs -v /home/hostfs/xinggui/com/data/dccode:/root/.claude --restart=always --shm-size=16g --hostname=ccode --name=ccode ccodem
 # docker exec gdeskc claude-haha server token create --name web-browser
 # docker pull docker.m.daocloud.io/nvidia/cuda:13.3.0-devel-ubuntu26.04
 # 默认 NoMachine + XFCE。运行时 --gpus all -e GDESK_DISPLAY_BACKEND=nvidia 强制硬件渲染；auto 允许回退 Xvfb。
