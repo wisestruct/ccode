@@ -126,7 +126,18 @@ describe('TerminalSettings', () => {
       shell: '/bin/zsh',
       cwd: '/Users/test',
     })
-    Reflect.deleteProperty(window, 'desktopHost')
+    useServerConnectionStore.setState({
+      activeProfileId: 'local',
+      activeMode: 'local',
+      hostInfo: null,
+      capabilities: { ...useServerConnectionStore.getState().capabilities, remoteTerminal: false },
+    })
+    window.desktopHost = {
+      ...browserHost,
+      kind: 'electron',
+      isDesktop: true,
+      capabilities: { ...browserHost.capabilities, dialogs: true, terminal: true },
+    }
     vi.stubGlobal('ResizeObserver', class {
       observe = vi.fn()
       disconnect = vi.fn()
@@ -153,6 +164,16 @@ describe('TerminalSettings', () => {
     handleLink(new MouseEvent('click'), 'javascript:alert(1)')
     expect(open).toHaveBeenCalledTimes(1)
     document.documentElement.style.removeProperty('--font-mono')
+  })
+
+  it('forwards the owning session id for timeout retry cwd resolution', async () => {
+    terminalMocks.available = true
+    render(<TerminalSettings sessionId="session-a" cwd="/snapshot/path" />)
+
+    await waitFor(() => expect(terminalMocks.spawn).toHaveBeenCalledWith(expect.objectContaining({
+      sessionId: 'session-a',
+      cwd: '/snapshot/path',
+    })))
   })
 
   it('exposes live title and restart to workspace chrome without a second toolbar', async () => {
@@ -289,6 +310,54 @@ describe('TerminalSettings', () => {
     expect(screen.getByText('/Users/test')).toBeInTheDocument()
     expect(terminalMocks.terminalInstance.open).toHaveBeenCalled()
     expect(terminalMocks.fitInstance.fit).toHaveBeenCalled()
+  })
+
+  it('auto-starts when a remote capability arrives late without exposing native shell preferences', async () => {
+    useServerConnectionStore.setState({
+      activeProfileId: 'srv-linux',
+      activeMode: 'remote',
+      hostInfo: { hostname: 'ubuntu', platform: 'linux', arch: 'x64' },
+      capabilities: { ...useServerConnectionStore.getState().capabilities, remoteTerminal: false },
+    })
+    render(<TerminalSettings runtimeId="late-remote-capability" showPreferences />)
+
+    expect(screen.getByText('Connected to remote server')).toBeInTheDocument()
+    expect(screen.getByText(/embedded terminal is not enabled|needs an upgrade/)).toBeInTheDocument()
+    expect(screen.getByRole('textbox', { name: 'Terminal font family' })).toBeInTheDocument()
+    expect(screen.queryByText('Startup shell')).not.toBeInTheDocument()
+    expect(screen.queryByPlaceholderText('Bash Path')).not.toBeInTheDocument()
+    expect(terminalMocks.spawn).not.toHaveBeenCalled()
+
+    act(() => useServerConnectionStore.setState({
+      capabilities: { ...useServerConnectionStore.getState().capabilities, remoteTerminal: true },
+    }))
+
+    await waitFor(() => expect(terminalMocks.spawn).toHaveBeenCalledTimes(1))
+    expect(screen.getByText('Running')).toBeInTheDocument()
+    expect(screen.queryByText('Connected to remote server')).not.toBeInTheDocument()
+    expect(screen.getByRole('textbox', { name: 'Terminal font family' })).toBeInTheDocument()
+    expect(screen.queryByText('Startup shell')).not.toBeInTheDocument()
+    destroyTerminalRuntime('late-remote-capability')
+  })
+
+  it('starts on insecure HTTP when crypto.randomUUID is unavailable', async () => {
+    useServerConnectionStore.setState({
+      activeProfileId: 'srv-http',
+      activeMode: 'remote',
+      hostInfo: { hostname: 'ubuntu', platform: 'linux', arch: 'x64' },
+      capabilities: { ...useServerConnectionStore.getState().capabilities, remoteTerminal: true },
+    })
+    vi.stubGlobal('crypto', {})
+
+    try {
+      render(<TerminalSettings runtimeId="insecure-http-terminal" />)
+
+      await waitFor(() => expect(terminalMocks.spawn).toHaveBeenCalledTimes(1))
+      expect(screen.getByText('Running')).toBeInTheDocument()
+    } finally {
+      destroyTerminalRuntime('insecure-http-terminal')
+      vi.unstubAllGlobals()
+    }
   })
 
   it('keeps the terminal runtime current across the StrictMode effect replay', async () => {
@@ -739,6 +808,7 @@ describe('TerminalSettings', () => {
       capabilities: {
         ...browserHost.capabilities,
         dialogs: true,
+        terminal: true,
       },
       dialogs: {
         ...browserHost.dialogs,

@@ -60,6 +60,7 @@ describe('remote server mode graceful degradations', () => {
         arch: 'x64',
       },
       switching: false,
+      capabilities: { ...useServerConnectionStore.getState().capabilities, remoteTerminal: false },
     })
   })
 
@@ -74,6 +75,7 @@ describe('remote server mode graceful degradations', () => {
       localSidecarRunning: true,
       workspaceRoots: [],
       hostInfo: null,
+      capabilities: { ...useServerConnectionStore.getState().capabilities, remoteTerminal: false },
     })
     if (typeof originalDesktopHost === 'undefined') {
       Reflect.deleteProperty(window, 'desktopHost')

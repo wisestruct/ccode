@@ -5737,7 +5737,7 @@ Row 9, all 8 cells: continuing from straight down, turning left through lower-le
   'serverConnection.remoteComputerUseNotice': "Connected to a remote server. Native desktop GUI Computer Use runs only on a local computer.",
   'serverConnection.remoteH5TunnelNotice': "Connected to a remote server. Local Cloudflare tunnel is paused; LAN/reverse-proxy H5 settings below configure the remote server directly.",
   'settings.terminal.remoteUnavailableTitle': "Connected to remote server",
-  'settings.terminal.remoteUnavailableBody': "Agent Bash tools execute directly on the remote server. For an interactive shell, connect via SSH (remote embedded PTY support is planned for the next phase).",
+  'settings.terminal.remoteUnavailableBody': "Agent Bash tools run on the remote server. The embedded terminal is not enabled on this server, or the server needs an upgrade that supports it. You can still connect over SSH for an interactive shell.",
   'themeDiy.entryButton': "DIY Theme",
   'themeDiy.title': "Theme DIY Studio",
   'themeDiy.subtitle': "Describe a style to generate & live-preview custom themes",

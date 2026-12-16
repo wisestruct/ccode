@@ -5735,7 +5735,7 @@ export const zh: Record<TranslationKey, string> = {
   'serverConnection.remoteComputerUseNotice': "当前连接远程服务端，桌面 GUI 操控（Computer Use）仅在本地运行模式下可用。",
   'serverConnection.remoteH5TunnelNotice': "当前连接远程服务端，本机 Cloudflare 隧道不可用；下方的局域网 / 反向代理 H5 令牌配置直接作用于该远程服务端。",
   'settings.terminal.remoteUnavailableTitle': "当前已连接远程服务端",
-  'settings.terminal.remoteUnavailableBody': "对话中的 Bash 工具已在远程服务器执行。如需交互式终端，请通过 SSH 登录远端机器（内嵌远程 PTY 终端将在下一阶段支持）。",
+  'settings.terminal.remoteUnavailableBody': "对话中的 Bash 工具已在远程服务器执行。当前服务端未启用内嵌终端，或需要升级到支持内嵌终端的版本。如需交互式终端，请通过 SSH 登录远端机器。",
   'themeDiy.entryButton': "DIY 皮肤",
   'themeDiy.title': "DIY 主题工坊",
   'themeDiy.subtitle': "用自然语言描述风格，实时热更新预览自定义皮肤",

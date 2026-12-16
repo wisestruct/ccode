@@ -10,6 +10,7 @@ type ConnectionStateHandler = (state: WebSocketConnectionState) => void
 const HEARTBEAT_INTERVAL_MS = 30_000
 const HEARTBEAT_TIMEOUT_MS = 10_000
 const WS_TICKET_TIMEOUT_MS = 5_000
+const WS_OPEN_TIMEOUT_MS = 12_000
 const ADMIN_TOKEN_PREFIX = 'cch_srv_'
 const ADMIN_TOKEN_REVOKED_CLOSE_CODE = 4001
 
@@ -20,6 +21,7 @@ type Connection = {
   stateHandlers: Set<ConnectionStateHandler>
   state: WebSocketConnectionState
   reconnectTimer: ReturnType<typeof setTimeout> | null
+  openTimer: ReturnType<typeof setTimeout> | null
   reconnectAttempt: number
   pingInterval: ReturnType<typeof setInterval> | null
   pongTimeout: ReturnType<typeof setTimeout> | null
@@ -101,6 +103,7 @@ class WebSocketManager {
       stateHandlers: existing?.stateHandlers ?? new Set(),
       state: existing && existing.reconnectAttempt > 0 ? 'reconnecting' : 'connecting',
       reconnectTimer: null,
+      openTimer: null,
       reconnectAttempt: existing?.reconnectAttempt ?? 0,
       pingInterval: null,
       pongTimeout: null,
@@ -129,6 +132,10 @@ class WebSocketManager {
     conn.ws = ws
 
     ws.onopen = () => {
+      if (conn.openTimer) {
+        clearTimeout(conn.openTimer)
+        conn.openTimer = null
+      }
       const isReconnect = conn.reconnectAttempt > 0
       conn.reconnectAttempt = 0
       this.emitConnectionState(conn, 'connected')
@@ -160,6 +167,10 @@ class WebSocketManager {
     }
 
     ws.onclose = (event) => {
+      if (conn.openTimer) {
+        clearTimeout(conn.openTimer)
+        conn.openTimer = null
+      }
       this.stopPingLoopForConnection(conn)
       if (!conn.intentionalClose && this.connections.get(sessionId) === conn) {
         if (event?.code === ADMIN_TOKEN_REVOKED_CLOSE_CODE) {
@@ -174,6 +185,19 @@ class WebSocketManager {
     ws.onerror = () => {
       // onclose will fire after onerror
     }
+
+    conn.openTimer = setTimeout(() => {
+      conn.openTimer = null
+      if (
+        this.connections.get(sessionId) === conn &&
+        conn.ws === ws &&
+        ws.readyState === WebSocket.CONNECTING
+      ) {
+        // Heartbeats and reconnects start only after open/close, so a stalled
+        // HTTP Upgrade otherwise leaves this session stuck in CONNECTING forever.
+        ws.close()
+      }
+    }, WS_OPEN_TIMEOUT_MS)
   }
 
   disconnect(sessionId: string) {
@@ -182,6 +206,10 @@ class WebSocketManager {
 
     conn.intentionalClose = true
     conn.opening = false
+    if (conn.openTimer) {
+      clearTimeout(conn.openTimer)
+      conn.openTimer = null
+    }
     this.stopPingLoopForConnection(conn)
     if (conn.reconnectTimer) {
       clearTimeout(conn.reconnectTimer)

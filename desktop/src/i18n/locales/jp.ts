@@ -5738,7 +5738,7 @@ export const jp: Record<TranslationKey, string> = {
   'serverConnection.remoteComputerUseNotice': "リモートサーバーに接続中です。Computer Use はローカル実行モードでのみ利用できます。",
   'serverConnection.remoteH5TunnelNotice': "リモートサーバーに接続中です。ローカル Cloudflare トンネルは無効となり、下の H5 設定は接続先サーバーに直接適用されます。",
   'settings.terminal.remoteUnavailableTitle': "リモートサーバーに接続中",
-  'settings.terminal.remoteUnavailableBody': "エージェントの Bash ツールはリモート上で実行されます。対話シェルを開く場合は SSH をご利用ください（内蔵リモート PTY 端末は次フェーズで対応予定です）。",
+  'settings.terminal.remoteUnavailableBody': "エージェントの Bash ツールはリモートサーバー上で実行されます。現在のサーバーでは内蔵ターミナルが有効でないか、内蔵ターミナル対応版へのアップグレードが必要です。対話シェルを開く場合は SSH をご利用ください。",
   'themeDiy.entryButton': "DIY テーマ",
   'themeDiy.title': "テーマ DIY スタジオ",
   'themeDiy.subtitle': "自然言語でスタイルを伝え、カスタムテーマをリアルタイム反映",

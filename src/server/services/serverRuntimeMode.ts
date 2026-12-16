@@ -142,7 +142,7 @@ export function getServerCapabilities(options?: {
     filesystemMkdir: true,
     inlineAttachments: true,
     managedAdapters: isLocal || managedAdaptersActive,
-    remoteTerminal: false,
+    remoteTerminal: mode === 'remote',
     headlessOAuth: true,
     localOpenWith: isLocal,
     computerUse: isLocal && (process.platform === 'darwin' || process.platform === 'win32' || Boolean(env.DISPLAY || env.WAYLAND_DISPLAY)),

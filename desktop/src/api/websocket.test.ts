@@ -111,6 +111,18 @@ describe('wsManager reconnect buffering', () => {
     expect(states).toEqual(['connecting', 'connected', 'reconnecting', 'reconnecting', 'connected'])
   })
 
+  it('replaces a socket whose opening handshake never completes', async () => {
+    wsManager.connect('session-stalled-opening')
+    const firstSocket = FakeWebSocket.instances[0]!
+    wsManager.send('session-stalled-opening', { type: 'user_message', content: 'queued while opening' })
+
+    await vi.advanceTimersByTimeAsync(5 * 60_000)
+
+    expect(firstSocket.readyState).toBe(FakeWebSocket.CLOSED)
+    expect(firstSocket.sent).toEqual([])
+    expect(FakeWebSocket.instances.length).toBeGreaterThan(1)
+  })
+
   it('closes and reconnects a half-open socket when a pong never arrives', async () => {
     wsManager.connect('session-half-open')
     const firstSocket = FakeWebSocket.instances[0]!

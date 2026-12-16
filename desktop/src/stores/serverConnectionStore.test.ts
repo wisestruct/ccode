@@ -5,6 +5,7 @@ import { filesToComposerAttachments } from '../lib/composerAttachments'
 import { browserHost } from '../lib/desktopHost/browserHost'
 import type { DesktopHost, ServerProfilesState } from '../lib/desktopHost/types'
 import type { ServerStatusResponse } from '../api/serverStatus'
+import { remoteTerminalApi } from '../api/remoteTerminal'
 import './chatStore'
 import './providerStore'
 import { useSessionStore } from './sessionStore'
@@ -118,6 +119,7 @@ describe('useServerConnectionStore & remote workspace isolation', () => {
       },
     }
     window.desktopHost = mockHost
+    const closeRemoteTerminalsSpy = vi.spyOn(remoteTerminalApi, 'closeAll')
 
     // Open a local tab and seed both a locally created empty session and a local pinned session before switching
     useTabStore.getState().openTab('__scheduled__', 'Scheduled', 'scheduled')
@@ -152,6 +154,7 @@ describe('useServerConnectionStore & remote workspace isolation', () => {
     // 1st attempt with auto policy prompts busy dialog
     const firstSwitch = await useServerConnectionStore.getState().requestSwitchProfile('srv-ubuntu')
     expect(firstSwitch).toBe(false)
+    expect(closeRemoteTerminalsSpy).not.toHaveBeenCalled()
     expect(useServerConnectionStore.getState().pendingBusySwitch).toEqual({
       targetProfileId: 'srv-ubuntu',
       busy: { localRunning: true, activeTasks: 1, publicAccessActive: false },
@@ -160,6 +163,7 @@ describe('useServerConnectionStore & remote workspace isolation', () => {
     // 2nd attempt with explicit stop policy completes the switch
     const secondSwitch = await useServerConnectionStore.getState().requestSwitchProfile('srv-ubuntu', 'stop')
     expect(secondSwitch).toBe(true)
+    expect(closeRemoteTerminalsSpy).toHaveBeenCalledTimes(1)
     expect(useSessionStore.getState().locallyCreatedEmptySessionIds.size).toBe(0)
     expect(getBaseUrl()).toBe('https://code.example.com')
     expect(getAuthToken()).toBe('cch_srv_secret_admin_token')

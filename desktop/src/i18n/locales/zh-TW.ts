@@ -5737,7 +5737,7 @@ export const zh: Record<TranslationKey, string> = {
   'serverConnection.remoteComputerUseNotice': "目前已連線遠端伺服器，桌面 GUI 操控（Computer Use）僅在本機執行模式下可用。",
   'serverConnection.remoteH5TunnelNotice': "目前已連線遠端伺服器，本機 Cloudflare 通道不可用；下方的區域網路 / 反向代理 H5 權杖設定會直接套用至該遠端伺服器。",
   'settings.terminal.remoteUnavailableTitle': "目前已連線遠端伺服器",
-  'settings.terminal.remoteUnavailableBody': "對話中的 Bash 工具已在遠端伺服器執行。如需互動式終端機，請透過 SSH 登入遠端機器（內嵌遠端 PTY 終端機將於下一階段支援）。",
+  'settings.terminal.remoteUnavailableBody': "對話中的 Bash 工具已在遠端伺服器執行。目前伺服器未啟用內嵌終端機，或需要升級至支援內嵌終端機的版本。如需互動式終端機，請透過 SSH 登入遠端機器。",
   'themeDiy.entryButton': "DIY 皮膚",
   'themeDiy.title': "DIY 主題工坊",
   'themeDiy.subtitle': "用自然語言描述風格，即時熱更新預覽自訂皮膚",

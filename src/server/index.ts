@@ -17,6 +17,7 @@ import { handleComputerUseLivePreviewApi, initComputerUsePreviewService } from '
 import { handleApiRequest } from './router.js'
 import { handleWebSocket, revokeSessionAdmissionsForMigration, drainSessionWritesForMigration, type WebSocketData } from './ws/handler.js'
 import { createResumableSocketHandler, parseResumeRequest } from './ws/resumableStreams.js'
+import { closeAllTerminalServices, createTerminalSocketHandler } from './ws/terminal.js'
 import { P2PBroker, p2pStateDiagnostic } from './p2p/broker.js'
 import type { ServerWebSocket } from 'bun'
 import { migrationMaintenance, migrationUnavailableResponse } from './migrationMaintenance.js'
@@ -269,6 +270,24 @@ function originFromUrl(value: string | null): string | null {
   }
 }
 
+function isTerminalOriginAllowed(
+  origin: string | null,
+  url: URL,
+  requestKind: ReturnType<typeof classifyH5Request>,
+  remoteDesktopAuthorized: boolean,
+): boolean {
+  if (!origin) return true
+  if (origin === 'file://' || origin === 'null') {
+    return requestKind === 'remote-desktop' && remoteDesktopAuthorized
+  }
+  try {
+    const parsed = new URL(origin)
+    return (parsed.protocol === 'http:' || parsed.protocol === 'https:') && parsed.origin === url.origin
+  } catch {
+    return false
+  }
+}
+
 export function startServer(port = PORT, host = HOST) {
   // Everything before this point is module loading. When a host reports that
   // the sidecar "never started listening", this line splits that time from
@@ -321,6 +340,7 @@ export function startServer(port = PORT, host = HOST) {
   // One stream registry for both listeners: a client reattaches on whichever
   // path it can reach, and the gateway can end a revoked device's streams.
   const sessionSockets = createResumableSocketHandler(handleWebSocket)
+  const terminalSockets = createTerminalSocketHandler()
   // Phone ↔ desktop direct connections, signaled through the gateway and
   // carried by the desktop's WebRTC endpoint (see p2p/broker.ts).
   let p2pBroker: P2PBroker | undefined
@@ -454,6 +474,8 @@ export function startServer(port = PORT, host = HOST) {
               // ignore
             }
           })
+      } else if (ws.data.channel === 'terminal') {
+        terminalSockets.open(ws)
       } else {
         sessionSockets.open(ws)
       }
@@ -534,6 +556,8 @@ export function startServer(port = PORT, host = HOST) {
         } catch {
           // ignore malformed input messages
         }
+      } else if (ws.data.channel === 'terminal') {
+        void terminalSockets.message(ws, message)
       } else {
         sessionSockets.message(ws, message)
       }
@@ -547,12 +571,14 @@ export function startServer(port = PORT, host = HOST) {
         ws.data.browserLiveDetach?.()
         ws.data.browserLiveDetach = undefined
         ws.data.browserLiveSwitchTab = undefined
+      } else if (ws.data.channel === 'terminal') {
+        terminalSockets.close(ws)
       } else {
         sessionSockets.close(ws, code, reason)
       }
     },
     drain(ws: ServerWebSocket<WebSocketData>) {
-      if (ws.data.channel !== 'p2p' && ws.data.channel !== 'browser-live') {
+      if (ws.data.channel !== 'p2p' && ws.data.channel !== 'browser-live' && ws.data.channel !== 'terminal') {
         sessionSockets.drain(ws)
       }
     },
@@ -754,21 +780,27 @@ export function startServer(port = PORT, host = HOST) {
           petAccessAuthorized ||
           usageWidgetAccessAuthorized
         const isWsUpgradePath = url.pathname.startsWith('/ws/')
+        const isTerminalWsPath = url.pathname === '/ws/terminal'
+        // Long-lived query tokens are accepted by legacy session sockets, but a
+        // terminal upgrade must use a header credential or a single-use ticket.
+        const wsLocalAccessAuthorized = isTerminalWsPath
+          ? isLocalAccessAuthorized(req)
+          : localAccessAuthorized
         const wsTicketParam = isWsUpgradePath ? url.searchParams.get('ticket') : null
         const wsTicketResult =
-          wsTicketParam && !sdkSessionId && !localAccessAuthorized
+          wsTicketParam && !sdkSessionId && !wsLocalAccessAuthorized
             ? serverWsTicketService.consumeTicket(wsTicketParam)
             : null
         const wsTicketAuthorized = Boolean(wsTicketResult?.valid)
         const remoteDesktopAuthorized =
-          !sdkSessionId && !localAccessAuthorized
-            ? wsTicketAuthorized || await isRemoteDesktopAuthorized(req, localTokenOverride)
+          !sdkSessionId && !wsLocalAccessAuthorized
+            ? wsTicketAuthorized || await isRemoteDesktopAuthorized(req, isTerminalWsPath ? null : localTokenOverride)
             : false
         let wsAdminTokenId: string | null = wsTicketResult?.valid ? wsTicketResult.tokenId : null
         if (isWsUpgradePath && remoteDesktopAuthorized && !wsTicketAuthorized) {
           const authHeader = req.headers.get('Authorization')
           const bearer = authHeader?.startsWith('Bearer ') ? authHeader.slice(7).trim() : null
-          wsAdminTokenId = await resolveAdminTokenId(localTokenOverride?.trim() || bearer)
+          wsAdminTokenId = await resolveAdminTokenId(isTerminalWsPath ? bearer : localTokenOverride?.trim() || bearer)
         }
         const h5RequestContext = {
           clientAddress,
@@ -777,7 +809,7 @@ export function startServer(port = PORT, host = HOST) {
             hasConfiguredLocalAccessToken() ||
             hasConfiguredPetAccessToken() ||
             hasConfiguredUsageWidgetAccessToken(),
-          localAccessAuthorized,
+          localAccessAuthorized: wsLocalAccessAuthorized,
           remoteDesktopAuthorized,
           internalSdkAuthorized: Boolean(
             sdkSessionId && sdkToken && conversationService.authorizeSdkConnection(sdkSessionId, sdkToken),
@@ -903,6 +935,37 @@ export function startServer(port = PORT, host = HOST) {
               ...(browserLiveSessionId ? { browserLiveSessionId } : {}),
               ...(browserLiveTarget ? { browserLiveTarget } : {}),
               browserLiveMode,
+              sdkToken: null,
+              serverPort,
+              serverHost: localConnectHost,
+              ...(wsAdminTokenId ? { adminTokenId: wsAdminTokenId } : {}),
+            } as TrackedWebSocketData,
+          })
+          if (upgraded) return undefined
+          return new Response('WebSocket upgrade failed', { status: 400 })
+        }
+
+        if (url.pathname === '/ws/terminal') {
+          if (cors.rejected) return corsRejectedResponse(cors)
+          const terminalRequestKind = classifyH5Request(req, url, h5RequestContext)
+          if (
+            terminalRequestKind !== 'local-trusted' &&
+            terminalRequestKind !== 'remote-desktop' &&
+            terminalRequestKind !== 'web-admin'
+          ) {
+            return withCors(Response.json({ error: 'Desktop-only capability' }, { status: 403 }), cors)
+          }
+          if (forceAuth && !wsLocalAccessAuthorized && !wsTicketAuthorized) {
+            return withCors(Response.json({ error: 'A valid single-use WebSocket ticket is required' }, { status: 401 }), cors)
+          }
+          if (!isTerminalOriginAllowed(origin, url, terminalRequestKind, remoteDesktopAuthorized)) {
+            return withCors(Response.json({ error: 'Terminal WebSocket origin is not allowed' }, { status: 403 }), cors)
+          }
+          const upgraded = server.upgrade(req, {
+            data: {
+              sessionId: 'terminal',
+              connectedAt: Date.now(),
+              channel: 'terminal',
               sdkToken: null,
               serverPort,
               serverHost: localConnectHost,
@@ -1172,6 +1235,7 @@ export function startServer(port = PORT, host = HOST) {
     const disposeMcpHostProxy = configureMcpHostProxy()
     const stop = server.stop.bind(server)
     server.stop = (closeActiveConnections?: boolean) => {
+      terminalSockets.closeAll()
       disposeAdminTokenRevoked()
       adminTokenSockets.clear()
       apiPerformanceMonitor.stop()
@@ -1232,6 +1296,7 @@ export function quiesceServerRuntimeForMigration(ignoreExternalProcesses = false
   if (migrationQuiescence) return migrationQuiescence
   migrationMaintenance.begin()
   revokeSessionAdmissionsForMigration()
+  closeAllTerminalServices()
   const operation = (async () => {
     const inventory = await migrationRuntimePreview()
     if (!ignoreExternalProcesses && inventory.externalProcesses > 0) throw new Error('Close external CLI sessions before migrating data')
@@ -1268,6 +1333,7 @@ export async function quiesceServerRuntimeForRecovery(): Promise<void> {
 export async function stopServerRuntimeForShutdown(
   options: { waitForCli?: boolean } = {},
 ): Promise<void> {
+  closeAllTerminalServices()
   await getBrowserUseService().dispose().catch(() => {})
   await stopManagedAdapters()
   await stopMobilePushServices()

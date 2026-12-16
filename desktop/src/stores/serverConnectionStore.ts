@@ -140,6 +140,9 @@ async function saveOpenTabsBeforeSwitch() {
 }
 
 async function resetStoresForServerSwitch(defaultWorkDir?: string | null) {
+  const remoteTerminalCleanup = import('../api/remoteTerminal').then(({ remoteTerminalApi }) => {
+    remoteTerminalApi.closeAll()
+  })
   wsManager.disconnectAll()
   invalidateRecentProjectsCache()
   const [
@@ -162,6 +165,7 @@ async function resetStoresForServerSwitch(defaultWorkDir?: string | null) {
     import('./teamPlanStore'),
     import('./uiStore'),
     import('./gitPrStatusStore'),
+    remoteTerminalCleanup,
   ])
   useTabStore.getState().resetInMemoryTabsForProfileSwitch()
   useBrowserUseStore.getState().reset()

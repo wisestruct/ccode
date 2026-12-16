@@ -6,14 +6,16 @@ vi.mock('../../pages/TerminalSettings', () => ({
   TerminalSettings: ({
     active,
     cwd,
+    sessionId,
     runtimeId,
     preserveOnUnmount,
     compactHeader,
     autoStart,
     testId,
   }: {
-    active?: boolean
     cwd?: string
+    sessionId?: string
+    active?: boolean
     runtimeId?: string
     compactHeader?: boolean
     preserveOnUnmount?: boolean
@@ -24,6 +26,7 @@ vi.mock('../../pages/TerminalSettings', () => ({
       data-testid={testId}
       data-active={active ? 'true' : 'false'}
       data-compact-header={compactHeader ? 'true' : 'false'}
+      data-session-id={sessionId ?? ''}
       data-cwd={cwd ?? ''}
       data-runtime-id={runtimeId ?? ''}
       data-preserve-on-unmount={preserveOnUnmount ? 'true' : 'false'}
@@ -83,6 +86,7 @@ describe('WorkspaceTerminalTab', () => {
 
     const host = screen.getByTestId('workspace-terminal-host-1')
     expect(host).toHaveAttribute('data-runtime-id', 'runtime-1')
+    expect(host).toHaveAttribute('data-session-id', SESSION)
     expect(host).toHaveAttribute('data-cwd', '/repo')
     expect(host).toHaveAttribute('data-compact-header', 'true')
     // `preserveOnUnmount` is what lets a terminal move docks, survive the panel

@@ -60,6 +60,7 @@ export function WorkspaceTerminalTab({ sessionId, tab, active }: WorkspaceTermin
         docked
         compactHeader
         cwd={tab.cwd}
+        sessionId={sessionId}
         runtimeId={runtimeId}
         preserveOnUnmount
         // A tab restored from disk carries `exited`; it must not spawn a shell

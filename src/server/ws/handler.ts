@@ -969,8 +969,8 @@ function translateCliUsage(usage: unknown): TokenUsage {
 export type WebSocketData = {
   sessionId: string
   connectedAt: number
-  /** `p2p` is the desktop WebRTC endpoint's relay link; `browser-live` streams CDP screencast frames. */
-  channel: 'client' | 'sdk' | 'p2p' | 'browser-live'
+  /** `p2p` relays WebRTC; `browser-live` streams CDP; `terminal` owns one server PTY. */
+  channel: 'client' | 'sdk' | 'p2p' | 'browser-live' | 'terminal'
   browserLiveTabId?: string
   browserLiveSessionId?: string
   browserLiveTarget?: 'workspace' | 'chrome'

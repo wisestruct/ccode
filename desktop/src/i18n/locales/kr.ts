@@ -5740,7 +5740,7 @@ export const kr: Record<TranslationKey, string> = {
   'serverConnection.remoteComputerUseNotice': "원격 서버에 연결되어 있습니다. 데스크톱 GUI 제어(Computer Use)는 로컬 모드에서만 사용할 수 있습니다.",
   'serverConnection.remoteH5TunnelNotice': "원격 서버에 연결되어 있습니다. 로컬 Cloudflare 터널은 비활성화되며 아래 H5 설정은 연결된 원격 서버에 직접 적용됩니다.",
   'settings.terminal.remoteUnavailableTitle': "원격 서버에 연결됨",
-  'settings.terminal.remoteUnavailableBody': "에이전트의 Bash 도구는 원격 서버에서 실행됩니다. 대화형 셸이 필요한 경우 SSH로 접속하세요(내장 원격 PTY 터미널은 다음 단계에서 지원 예정입니다).",
+  'settings.terminal.remoteUnavailableBody': "에이전트의 Bash 도구는 원격 서버에서 실행됩니다. 현재 서버에 내장 터미널이 활성화되지 않았거나 내장 터미널을 지원하는 버전으로 업그레이드해야 합니다. 대화형 셸이 필요하면 SSH로 접속하세요.",
   'themeDiy.entryButton': "DIY 테마",
   'themeDiy.title': "테마 DIY 스튜디오",
   'themeDiy.subtitle': "자연어로 원하는 스타일을 설명하고 실시간으로 테마를 미리보기",

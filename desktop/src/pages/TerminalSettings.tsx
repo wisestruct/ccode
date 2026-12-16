@@ -63,6 +63,7 @@ function findScrollableAncestor(element: HTMLElement, deltaY: number): HTMLEleme
 type TerminalSettingsProps = {
   active?: boolean
   cwd?: string
+  sessionId?: string
   onNewTerminal?: () => void
   onOpenInTab?: () => void
   onClose?: () => void
@@ -85,6 +86,7 @@ type TerminalSettingsProps = {
 export function TerminalSettings({
   active = true,
   cwd,
+  sessionId,
   onNewTerminal,
   onOpenInTab,
   onClose,
@@ -101,6 +103,7 @@ export function TerminalSettings({
   const theme = useUIStore((state) => state.theme)
   const addToast = useUIStore((state) => state.addToast)
   const remoteMode = useServerConnectionStore((state) => state.activeMode === 'remote')
+  const remoteTerminalCapability = useServerConnectionStore((state) => state.capabilities.remoteTerminal)
   const remoteHostname = useServerConnectionStore((state) => state.hostInfo?.hostname ?? null)
   const customThemeOverlayRevision = useCustomThemeStore((state) => state.overlayRevision)
   const desktopTerminal = useSettingsStore((state) => state.desktopTerminal)
@@ -116,9 +119,11 @@ export function TerminalSettings({
     localRuntimeIdRef.current = runtimeId ?? createLocalTerminalRuntimeId()
   }
   const effectiveRuntimeId = runtimeId ?? localRuntimeIdRef.current
+  const terminalAvailable = remoteMode ? remoteTerminalCapability : terminalApi.isAvailable()
+  const nativeTerminal = !remoteMode && getDesktopHost().kind === 'electron' && getDesktopHost().capabilities.terminal
   const runtimeRef = useRef<TerminalRuntime | null>(null)
   if (!runtimeRef.current || runtimeRef.current.id !== effectiveRuntimeId) {
-    runtimeRef.current = getTerminalRuntime(effectiveRuntimeId, terminalApi.isAvailable() ? 'idle' : 'unavailable')
+    runtimeRef.current = getTerminalRuntime(effectiveRuntimeId, terminalAvailable ? 'idle' : 'unavailable')
   }
   const runtime = runtimeRef.current
   const [, forceRuntimeUpdate] = useState(0)
@@ -142,6 +147,12 @@ export function TerminalSettings({
   useEffect(() => {
     return subscribeTerminalRuntime(runtime, () => forceRuntimeUpdate((value) => value + 1))
   }, [runtime])
+
+  useEffect(() => {
+    if (terminalAvailable && runtime.status === 'unavailable') {
+      updateTerminalRuntime(runtime, { status: 'idle', error: null })
+    }
+  }, [runtime, terminalAvailable])
 
   useEffect(() => {
     setStartupShell(savedShell)
@@ -201,7 +212,7 @@ export function TerminalSettings({
   }, [runtime])
 
   const startTerminal = useCallback(() => {
-    if (!terminalApi.isAvailable()) {
+    if (!terminalAvailable) {
       updateTerminalRuntime(runtime, { status: 'unavailable' })
       return Promise.resolve()
     }
@@ -219,7 +230,9 @@ export function TerminalSettings({
     const host = hostRef.current
     if (!host) return Promise.resolve()
 
-    const requestId = crypto.randomUUID()
+    // Startup correlation is renderer-local, not a credential. Avoid the
+    // secure-context-only crypto.randomUUID on plain-HTTP remote deployments.
+    const requestId = createLocalTerminalRuntimeId()
     let exitedDuringStart = false
     const startToken = runtime.startToken + 1
     runtime.startToken = startToken
@@ -346,6 +359,7 @@ export function TerminalSettings({
           cols: activeTerminal.cols,
           rows: activeTerminal.rows,
           ...(cwd ? { cwd } : {}),
+          ...(sessionId ? { sessionId } : {}),
         })
         if (!isCurrentStart()) {
           await terminalApi.kill(result.session_id).catch(() => {})
@@ -381,7 +395,7 @@ export function TerminalSettings({
       }
     }).catch(() => {})
     return startPromise
-  }, [cwd, resizeSession, runtime])
+  }, [cwd, sessionId, resizeSession, runtime, terminalAvailable])
 
   useEffect(() => {
     const restart = () => {
@@ -399,7 +413,7 @@ export function TerminalSettings({
   useEffect(() => {
     lifecycleVersionRef.current += 1
     const lifecycleVersion = lifecycleVersionRef.current
-    if (!terminalApi.isAvailable()) return
+    if (!terminalAvailable) return
     if (runtime.terminal) {
       if (hostRef.current) {
         attachTerminalRuntime(runtime, hostRef.current)
@@ -430,7 +444,7 @@ export function TerminalSettings({
         })
       }
     }
-  }, [preserveOnUnmount, resizeSession, runtime, startTerminal])
+  }, [preserveOnUnmount, resizeSession, runtime, startTerminal, terminalAvailable])
 
   useEffect(() => {
     if (active) {
@@ -523,7 +537,8 @@ export function TerminalSettings({
   // The terminal panel is only drawn when there is a session behind it; the
   // terminal palette follows its own tokens, so anything sitting on it has to
   // switch together.
-  const effectiveStatus: TerminalStatus = remoteMode ? 'unavailable' : status
+  const effectiveStatus: TerminalStatus = terminalAvailable && status !== 'unavailable' ? status : terminalAvailable ? 'idle' : 'unavailable'
+  const remoteTerminalUnavailable = remoteMode && !remoteTerminalCapability
   const hasTerminalPanel = effectiveStatus !== 'unavailable'
   // The Settings → Terminal page. The same component also backs the workspace
   // terminal tab (`workspace`) and the docked bottom panel (`docked`), which own
@@ -566,7 +581,7 @@ export function TerminalSettings({
 
       {showPreferences && <TerminalAppearanceSettings />}
 
-      {showPreferences && (isWindows || isLinux) && (
+      {showPreferences && nativeTerminal && (isWindows || isLinux) && (
         <>
           <SettingsSection
             title={t('settings.terminal.preferencesTitle')}
@@ -640,7 +655,7 @@ export function TerminalSettings({
               </SettingsBlock>
             </SettingsGroup>
           </SettingsSection>
-          {isWindows && <BashPathSettings isTauri={terminalApi.isAvailable()} />}
+          {isWindows && <BashPathSettings isTauri={nativeTerminal} />}
         </>
       )}
 
@@ -758,10 +773,10 @@ export function TerminalSettings({
             size="md"
             variant="plain"
             icon={<Monitor size={18} strokeWidth={1.75} aria-hidden="true" />}
-            title={remoteMode ? t('settings.terminal.remoteUnavailableTitle') : t('settings.terminal.unavailableTitle')}
-            description={remoteMode ? t('settings.terminal.remoteUnavailableBody') : t('settings.terminal.unavailableBody')}
+            title={remoteTerminalUnavailable ? t('settings.terminal.remoteUnavailableTitle') : t('settings.terminal.unavailableTitle')}
+            description={remoteTerminalUnavailable ? t('settings.terminal.remoteUnavailableBody') : t('settings.terminal.unavailableBody')}
             action={
-              remoteMode && remoteHostname
+              remoteTerminalUnavailable && remoteHostname
                 ? {
                     label: t('serverConnection.copySshCommand'),
                     variant: 'secondary',
