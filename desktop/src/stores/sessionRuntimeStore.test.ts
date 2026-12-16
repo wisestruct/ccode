@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SessionListItem } from '../types/session'
-import { useSessionRuntimeStore } from './sessionRuntimeStore'
+import { DRAFT_RUNTIME_SELECTION_KEY, useSessionRuntimeStore } from './sessionRuntimeStore'
 import { registerSideChatSession, unregisterSideChatSession } from '../lib/sideChatSessions'
 
 const EXPECTED_GROK_SELECTION = {
@@ -13,6 +13,24 @@ describe('sessionRuntimeStore runtime cleanup', () => {
   beforeEach(() => {
     localStorage.clear()
     useSessionRuntimeStore.setState({ selections: {} })
+  })
+
+  it('keeps automatic draft updates inheritable without claiming a user pick', () => {
+    const store = useSessionRuntimeStore.getState()
+    expect(store.canInheritDraftSelection()).toBe(true)
+
+    store.inheritDraftSelection({ providerId: 'kimi', modelId: 'model-a' })
+    expect(store.canInheritDraftSelection()).toBe(true)
+
+    // Provider discovery and engine reconciliation can refine the inherited
+    // selection after the draft was opened. Those are not user choices either.
+    store.inheritDraftSelection({ providerId: 'kimi', modelId: 'model-a-resolved' })
+    expect(store.canInheritDraftSelection()).toBe(true)
+
+    store.setSelection(DRAFT_RUNTIME_SELECTION_KEY, { providerId: 'kimi', modelId: 'model-picked' })
+    expect(store.canInheritDraftSelection()).toBe(false)
+    store.clearSelection(DRAFT_RUNTIME_SELECTION_KEY)
+    expect(store.canInheritDraftSelection()).toBe(true)
   })
 
   it('keeps side-chat models in memory without changing the stored parent choice, even after close', () => {

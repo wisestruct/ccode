@@ -281,6 +281,7 @@ import { resetLiveSessionActivity } from '../../hooks/useLiveSessionActivity'
 import { browserHost } from '@/lib/desktopHost/browserHost'
 import { useChatStore } from '../../stores/chatStore'
 import { useSessionStore } from '../../stores/sessionStore'
+import { DRAFT_RUNTIME_SELECTION_KEY, useSessionRuntimeStore } from '../../stores/sessionRuntimeStore'
 import { useTabStore } from '../../stores/tabStore'
 import { useUIStore } from '../../stores/uiStore'
 import {
@@ -544,6 +545,7 @@ describe('Sidebar', () => {
     window.localStorage.removeItem(PROJECT_SORT_STORAGE_KEY)
 
     useTabStore.setState({ tabs: [], activeTabId: null })
+    useSessionRuntimeStore.setState({ selections: {} })
     useUIStore.setState({ newSessionDraft: null, activeSettingsTab: 'providers', pendingSettingsTab: null })
     useSessionStore.getState().releaseRecentHistory()
     useSessionStore.getState().setPinnedSessionIds([])
@@ -1290,6 +1292,35 @@ describe('Sidebar', () => {
     expect(useTabStore.getState().tabs.map((tab) => tab.sessionId)).toEqual(['alpha-1'])
   })
 
+  it('seeds a new draft with the active session mode, model and effort', async () => {
+    useSessionStore.setState({
+      sessions: [{
+        ...makeSession('alpha-1', 'Alpha Session', '/workspace/alpha', new Date().toISOString()),
+        permissionMode: 'bypassPermissions',
+      }],
+      activeSessionId: 'alpha-1',
+    })
+    useSessionRuntimeStore.getState().setSelection('alpha-1', {
+      providerId: 'provider-kimi',
+      modelId: 'Kimi-K3.1-Pro',
+      effortLevel: 'max',
+    })
+
+    render(<Sidebar />)
+    fireEvent.click(screen.getByRole('button', { name: 'New Session' }))
+
+    await waitFor(() => {
+      expect(useUIStore.getState().newSessionDraft?.permissionMode).toBe('bypassPermissions')
+    })
+    expect(useSessionRuntimeStore.getState().selections[DRAFT_RUNTIME_SELECTION_KEY]).toEqual({
+      providerId: 'provider-kimi',
+      modelId: 'Kimi-K3.1-Pro',
+      effortLevel: 'max',
+    })
+    expect(useSessionStore.getState().activeSessionId).toBeNull()
+    expect(createSession).not.toHaveBeenCalled()
+  })
+
   it('retains the effective draft project on another Cmd+N before the first send', () => {
     useUIStore.getState().startNewSessionDraft('/workspace/changed-draft')
     useTabStore.setState({ activeTabId: null })
@@ -1301,11 +1332,22 @@ describe('Sidebar', () => {
   })
 
   // Production order: the first paint has no active tab, so ContentRouter
-  // makes the desktop draft before the saved tabs are restored. That empty
-  // draft used to swallow every later "New session" into a project-less
-  // composer and announce a draft that did not exist.
-  it('lands New Session in the restored chat project although a draft was made before the tabs came back', () => {
-    useSessionStore.setState({ sessions: [makeSession('alpha-1', 'Alpha', '/workspace/alpha', new Date().toISOString())] })
+  // makes the desktop draft before the saved tabs are restored. That retained
+  // startup draft must receive the restored chat's project and runtime rather
+  // than making the inheritance helper return before it seeds anything.
+  it('lands New Session with the restored chat project and runtime although a draft was made before the tabs came back', () => {
+    useSessionStore.setState({
+      sessions: [{
+        ...makeSession('alpha-1', 'Alpha', '/workspace/alpha', new Date().toISOString()),
+        permissionMode: 'bypassPermissions',
+      }],
+      activeSessionId: 'alpha-1',
+    })
+    useSessionRuntimeStore.getState().setSelection('alpha-1', {
+      providerId: 'provider-kimi',
+      modelId: 'Kimi-K3.1-Pro',
+      effortLevel: 'max',
+    })
     render(<><Sidebar /><ContentRouter /></>)
     const startupDraft = useUIStore.getState().newSessionDraft
     expect(startupDraft?.workDir).toBe('')
@@ -1318,8 +1360,17 @@ describe('Sidebar', () => {
 
     expect(useUIStore.getState().newSessionDraft?.workDir).toBe('/workspace/alpha')
     expect(addToast).not.toHaveBeenCalled()
-    // Moved, not replaced: the same composer, so nothing in it is lost.
-    expect(useUIStore.getState().newSessionDraft).toEqual({ ...startupDraft, workDir: '/workspace/alpha' })
+    // Seeded and moved, not replaced: the same composer, so nothing is lost.
+    expect(useUIStore.getState().newSessionDraft).toEqual({
+      ...startupDraft,
+      workDir: '/workspace/alpha',
+      permissionMode: 'bypassPermissions',
+    })
+    expect(useSessionRuntimeStore.getState().selections[DRAFT_RUNTIME_SELECTION_KEY]).toEqual({
+      providerId: 'provider-kimi',
+      modelId: 'Kimi-K3.1-Pro',
+      effortLevel: 'max',
+    })
     expect(useTabStore.getState().activeTabId).toBeNull()
     expect(screen.getByTestId('new-session-draft-panel')).not.toHaveAttribute('inert')
     expect(createSession).not.toHaveBeenCalled()

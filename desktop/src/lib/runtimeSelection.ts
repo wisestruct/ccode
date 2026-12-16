@@ -29,6 +29,7 @@ import {
 } from '../../../src/shared/modelReasoning'
 import { BUNDLED_PROVIDER_PRESETS, getBundledPresetReasoningProviderKind } from '../config/providerPresets'
 import type { ReasoningEffortLevel } from '../types/settings'
+import type { SessionListItem } from '../types/session'
 
 const PROVIDER_MODEL_SLOTS = ['main', 'haiku', 'sonnet', 'opus', 'fable'] as const
 
@@ -179,6 +180,24 @@ export function reconcileRuntimeSelection(
     provider?.apiFormat,
     provider ? getBundledPresetReasoningProviderKind(provider.presetId) : undefined,
   )
+}
+
+/**
+ * Snapshot a session's effective runtime so another session can inherit it.
+ * The live selection wins: list metadata can lag a pick made moments ago.
+ */
+export function resolveInheritedRuntimeSelection(
+  session: Pick<SessionListItem, 'runtimeProviderId' | 'runtimeModelId' | 'effortLevel' | 'openAIFastMode'> | undefined,
+  selection: RuntimeSelection | undefined,
+): RuntimeSelection | undefined {
+  if (selection) return selection
+  if (!session?.runtimeModelId || session.runtimeProviderId === undefined) return undefined
+  return {
+    providerId: session.runtimeProviderId,
+    modelId: session.runtimeModelId,
+    ...(session.effortLevel ? { effortLevel: session.effortLevel } : {}),
+    ...(session.openAIFastMode !== undefined ? { openAIFastMode: session.openAIFastMode } : {}),
+  }
 }
 
 export function normalizeRuntimeSelection(

@@ -1612,6 +1612,107 @@ describe('sessionStore', () => {
     expect(useSessionStore.getState().sessions[0]?.permissionMode).toBe('acceptEdits')
   })
 
+  it('inherits the active session permission, model and effort on a bare create', async () => {
+    const source = {
+      ...makeSession('session-source', '2026-05-07T00:00:00.000Z'),
+      permissionMode: 'bypassPermissions',
+    }
+    useSessionStore.setState({ sessions: [source], activeSessionId: source.id })
+    useSessionRuntimeStore.getState().setSelection(source.id, {
+      providerId: 'provider-kimi',
+      modelId: 'Kimi-K3.1-Pro',
+      effortLevel: 'max',
+    })
+    createMock.mockResolvedValue({ sessionId: 'session-inherited', workDir: '/workspace/repo' })
+    listMock.mockImplementation(() => new Promise(() => {}))
+
+    await useSessionStore.getState().createSession('/workspace/repo')
+
+    expect(createMock).toHaveBeenCalledWith({
+      workDir: '/workspace/repo',
+      permissionMode: 'bypassPermissions',
+      providerId: 'provider-kimi',
+      modelId: 'Kimi-K3.1-Pro',
+      effortLevel: 'max',
+    })
+    expect(useSessionStore.getState().sessions[0]).toMatchObject({
+      id: 'session-inherited',
+      permissionMode: 'bypassPermissions',
+      runtimeProviderId: 'provider-kimi',
+      runtimeModelId: 'Kimi-K3.1-Pro',
+      effortLevel: 'max',
+    })
+    expect(useSessionRuntimeStore.getState().selections['session-inherited']).toMatchObject({
+      providerId: 'provider-kimi',
+      modelId: 'Kimi-K3.1-Pro',
+      effortLevel: 'max',
+    })
+  })
+
+  it('inherits runtime metadata when the active session has no live selection', async () => {
+    const source = {
+      ...makeSession('session-source-meta', '2026-05-07T00:00:00.000Z'),
+      runtimeProviderId: null,
+      runtimeModelId: 'kimi-latest',
+      effortLevel: 'high' as const,
+    }
+    useSessionStore.setState({ sessions: [source], activeSessionId: source.id })
+    createMock.mockResolvedValue({ sessionId: 'session-inherited-meta', workDir: '/workspace/repo' })
+    listMock.mockImplementation(() => new Promise(() => {}))
+
+    await useSessionStore.getState().createSession('/workspace/repo')
+
+    // A null official-account provider must not be sent: the API rejects it.
+    expect(createMock).toHaveBeenCalledWith({
+      workDir: '/workspace/repo',
+      modelId: 'kimi-latest',
+      effortLevel: 'high',
+    })
+    expect(useSessionRuntimeStore.getState().selections['session-inherited-meta']).toEqual({
+      providerId: null,
+      modelId: 'kimi-latest',
+      effortLevel: 'high',
+    })
+  })
+
+  it('does not mix inherited effort into an explicitly chosen runtime', async () => {
+    const source = makeSession('session-source-explicit', '2026-05-07T00:00:00.000Z')
+    useSessionStore.setState({ sessions: [source], activeSessionId: source.id })
+    useSessionRuntimeStore.getState().setSelection(source.id, {
+      providerId: 'provider-kimi',
+      modelId: 'Kimi-K3.1-Pro',
+      effortLevel: 'max',
+    })
+    createMock.mockResolvedValue({ sessionId: 'session-explicit-runtime', workDir: '/workspace/repo' })
+    listMock.mockImplementation(() => new Promise(() => {}))
+
+    await useSessionStore.getState().createSession('/workspace/repo', { modelId: 'other-model' })
+
+    expect(createMock).toHaveBeenCalledWith({
+      workDir: '/workspace/repo',
+      modelId: 'other-model',
+    })
+    expect(useSessionRuntimeStore.getState().selections['session-explicit-runtime']).toBeUndefined()
+  })
+
+  it('keeps following the Settings default when the active session uses the default mode', async () => {
+    const source = {
+      ...makeSession('session-source-default-mode', '2026-05-07T00:00:00.000Z'),
+      permissionMode: 'default',
+    }
+    useSessionStore.setState({ sessions: [source], activeSessionId: source.id })
+    useSettingsStore.setState({ permissionMode: 'bypassPermissions' })
+    createMock.mockResolvedValue({ sessionId: 'session-follow-settings', workDir: '/workspace/repo' })
+    listMock.mockImplementation(() => new Promise(() => {}))
+
+    await useSessionStore.getState().createSession('/workspace/repo')
+
+    expect(createMock).toHaveBeenCalledWith({
+      workDir: '/workspace/repo',
+      permissionMode: 'bypassPermissions',
+    })
+  })
+
   it('invalidates cached recent projects after deleting a session', async () => {
     deleteMock.mockResolvedValue({ ok: true })
     useSessionStore.setState({

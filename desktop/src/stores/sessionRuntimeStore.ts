@@ -15,6 +15,10 @@ const STORAGE_KEY = 'cc-haha-session-runtime'
 // lets callers discard list responses started before a choice/confirmation.
 // This transient state follows moveSelection without changing persisted JSON.
 const pendingRuntimes = new WeakSet<RuntimeSelection>()
+// Automatic inheritance may refresh a draft's model, but an explicit pick in
+// the retained composer must survive. This is deliberately not persisted:
+// restored runtime entries cannot tell user picks from older automatic values.
+const inheritedDraftRuntimes = new WeakSet<RuntimeSelection>()
 const RETIRED_GROK_MODEL_IDS = new Set([
   'grok-build',
   'grok-build-0.1',
@@ -31,6 +35,9 @@ export const DRAFT_RUNTIME_SELECTION_KEY = '__draft__'
 type SessionRuntimeStore = {
   selections: Record<string, RuntimeSelection>
   setSelection: (key: string, selection: RuntimeSelection) => void
+  /** Seeds the draft without turning an automatic value into a user pick. */
+  inheritDraftSelection: (selection: RuntimeSelection) => void
+  canInheritDraftSelection: () => boolean
   clearSelection: (key: string) => void
   moveSelection: (fromKey: string, toKey: string) => void
   settleSelection: (key: string) => void
@@ -114,88 +121,101 @@ function persistSelections(selections: Record<string, RuntimeSelection>) {
   }
 }
 
-export const useSessionRuntimeStore = create<SessionRuntimeStore>((set) => ({
-  selections: loadSelections(),
-
-  setSelection: (key, selection) =>
+export const useSessionRuntimeStore = create<SessionRuntimeStore>((set, get) => {
+  const storeSelection = (key: string, selection: RuntimeSelection, inherited = false) =>
     set((state) => {
       const normalized = normalizeSelection(selection)
       const selections = { ...state.selections }
       if (normalized) {
+        if (key === DRAFT_RUNTIME_SELECTION_KEY) {
+          if (inherited) inheritedDraftRuntimes.add(normalized)
+          else inheritedDraftRuntimes.delete(normalized)
+        }
         pendingRuntimes.add(normalized)
         selections[key] = normalized
       } else delete selections[key]
       persistSelections(selections)
       return { selections }
-    }),
+    })
 
-  clearSelection: (key) =>
-    set((state) => {
-      if (!(key in state.selections)) return state
-      const { [key]: _removed, ...rest } = state.selections
-      persistSelections(rest)
-      return { selections: rest }
-    }),
+  return {
+    selections: loadSelections(),
 
-  moveSelection: (fromKey, toKey) =>
-    set((state) => {
-      const selection = state.selections[fromKey]
-      if (!selection) return state
-      const { [fromKey]: _removed, ...rest } = state.selections
-      const selections = {
-        ...rest,
-        [toKey]: selection,
-      }
-      persistSelections(selections)
-      return { selections }
-    }),
+    setSelection: (key, selection) => storeSelection(key, selection),
+    inheritDraftSelection: (selection) => storeSelection(DRAFT_RUNTIME_SELECTION_KEY, selection, true),
+    canInheritDraftSelection: () => {
+      const selection = get().selections[DRAFT_RUNTIME_SELECTION_KEY]
+      return !selection || inheritedDraftRuntimes.has(selection)
+    },
 
-  settleSelection: (key) =>
-    set((state) => {
-      const current = state.selections[key]
-      if (!current || !pendingRuntimes.has(current)) return state
-      // A new identity invalidates requests started before confirmation/failure.
-      return { selections: { ...state.selections, [key]: { ...current } } }
-    }),
+    clearSelection: (key) =>
+      set((state) => {
+        if (!(key in state.selections)) return state
+        const { [key]: _removed, ...rest } = state.selections
+        persistSelections(rest)
+        return { selections: rest }
+      }),
 
-  syncFromSessions: (sessions, startedWith) =>
-    set((state) => {
-      let selections = state.selections
-      for (const session of sessions) {
-        const current = selections[session.id]
-        if (startedWith && startedWith[session.id] !== current) continue
-        if (!session.runtimeModelId || session.runtimeProviderId === undefined) continue
-        const selection = normalizeSelection({
-          providerId: session.runtimeProviderId,
-          modelId: session.runtimeModelId,
-          ...(session.effortLevel ? { effortLevel: session.effortLevel } : {}),
-          ...(session.openAIFastMode !== undefined
-            ? { openAIFastMode: session.openAIFastMode }
-            : current?.providerId === session.runtimeProviderId && current.modelId === session.runtimeModelId && current.openAIFastMode !== undefined
-              ? { openAIFastMode: current.openAIFastMode }
-              : {}),
-        })
-        const matchesCurrent = selection &&
-          current?.providerId === selection.providerId &&
-          current.modelId === selection.modelId &&
-          current.effortLevel === selection.effortLevel &&
-          (current.openAIFastMode ?? false) === (selection.openAIFastMode ?? false)
-        const pending = current && pendingRuntimes.has(current)
-        if (pending && !matchesCurrent) continue
-        if (!selection) {
-          if (!(session.id in selections)) continue
+    moveSelection: (fromKey, toKey) =>
+      set((state) => {
+        const selection = state.selections[fromKey]
+        if (!selection) return state
+        const { [fromKey]: _removed, ...rest } = state.selections
+        const selections = {
+          ...rest,
+          [toKey]: selection,
+        }
+        persistSelections(selections)
+        return { selections }
+      }),
+
+    settleSelection: (key) =>
+      set((state) => {
+        const current = state.selections[key]
+        if (!current || !pendingRuntimes.has(current)) return state
+        // A new identity invalidates requests started before confirmation/failure.
+        return { selections: { ...state.selections, [key]: { ...current } } }
+      }),
+
+    syncFromSessions: (sessions, startedWith) =>
+      set((state) => {
+        let selections = state.selections
+        for (const session of sessions) {
+          const current = selections[session.id]
+          if (startedWith && startedWith[session.id] !== current) continue
+          if (!session.runtimeModelId || session.runtimeProviderId === undefined) continue
+          const selection = normalizeSelection({
+            providerId: session.runtimeProviderId,
+            modelId: session.runtimeModelId,
+            ...(session.effortLevel ? { effortLevel: session.effortLevel } : {}),
+            ...(session.openAIFastMode !== undefined
+              ? { openAIFastMode: session.openAIFastMode }
+              : current?.providerId === session.runtimeProviderId && current.modelId === session.runtimeModelId && current.openAIFastMode !== undefined
+                ? { openAIFastMode: current.openAIFastMode }
+                : {}),
+          })
+          const matchesCurrent = selection &&
+            current?.providerId === selection.providerId &&
+            current.modelId === selection.modelId &&
+            current.effortLevel === selection.effortLevel &&
+            (current.openAIFastMode ?? false) === (selection.openAIFastMode ?? false)
+          const pending = current && pendingRuntimes.has(current)
+          if (pending && !matchesCurrent) continue
+          if (!selection) {
+            if (!(session.id in selections)) continue
+            if (selections === state.selections) selections = { ...state.selections }
+            delete selections[session.id]
+            continue
+          }
+          if (matchesCurrent && !pending) {
+            continue
+          }
           if (selections === state.selections) selections = { ...state.selections }
-          delete selections[session.id]
-          continue
+          selections[session.id] = selection
         }
-        if (matchesCurrent && !pending) {
-          continue
-        }
-        if (selections === state.selections) selections = { ...state.selections }
-        selections[session.id] = selection
-      }
-      if (selections === state.selections) return state
-      persistSelections(selections)
-      return { selections }
-    }),
-}))
+        if (selections === state.selections) return state
+        persistSelections(selections)
+        return { selections }
+      }),
+  }
+})

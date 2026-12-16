@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { useUIStore } from '@/stores/uiStore'
 import { useTabStore } from '../../stores/tabStore'
+import { startNewSessionDraftFromActiveSession } from '../../lib/newSessionDraftConfig'
 import { EmptySession } from '../../pages/EmptySession'
 import { ActiveSession } from '../../pages/ActiveSession'
 import { ScheduledTasks } from '../../pages/ScheduledTasks'
@@ -65,7 +66,7 @@ export function ContentRouter({ homePage }: ContentRouterProps = {}) {
   useEffect(() => {
     // The initial desktop composer needs the same retained draft as Cmd+N.
     if (draftVisible && retainsDraft && !newSessionDraft) {
-      useUIStore.getState().startNewSessionDraft()
+      startNewSessionDraftFromActiveSession()
     }
   }, [draftVisible, retainsDraft, newSessionDraft])
 
@@ -145,7 +146,7 @@ export function ContentRouter({ homePage }: ContentRouterProps = {}) {
         >
           {/* Keyed by revision only: moving an empty draft to another project
               changes `initialWorkDir` and the composer follows it in place. */}
-          <EmptySession key={draft.revision} draftRevision={draft.revision} initialWorkDir={draft.workDir} visible={draftVisible} />
+          <EmptySession key={draft.revision} draftRevision={draft.revision} initialWorkDir={draft.workDir} initialPermissionMode={draft.permissionMode} visible={draftVisible} />
         </div>
       )}
       {page && (

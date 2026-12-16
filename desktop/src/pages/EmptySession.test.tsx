@@ -1170,6 +1170,22 @@ describe('EmptySession', () => {
     })
   })
 
+  it('keeps the permission mode inherited from the active session when the draft opens', async () => {
+    mocks.createSession.mockResolvedValue({ sessionId: 'inherited-mode-session' })
+    useSettingsStore.setState({ permissionMode: 'default' })
+    render(<EmptySession initialPermissionMode="bypassPermissions" />)
+    expect(screen.getByRole('button', { name: 'Permission mode: bypassPermissions' })).toBeInTheDocument()
+
+    act(() => useSettingsStore.setState({ permissionMode: 'auto' }))
+    expect(screen.getByRole('button', { name: 'Permission mode: bypassPermissions' })).toBeInTheDocument()
+
+    setComposerText('continue with the same permissions', 35)
+    fireEvent.click(screen.getByRole('button', { name: /Run/i }))
+    await waitFor(() => {
+      expect(mocks.createSession).toHaveBeenCalledWith({ permissionMode: 'bypassPermissions' })
+    })
+  })
+
   it('keeps a permission mode picked in this draft when the global default changes', async () => {
     mocks.createSession.mockResolvedValue({ sessionId: 'picked-mode-session' })
     render(<EmptySession />)
@@ -2876,6 +2892,22 @@ describe('EmptySession', () => {
       expect(mocks.createSession).toHaveBeenCalledTimes(1)
     })
 
+    it('applies a late inherited permission mode without replacing the user\'s later pick', () => {
+      useUIStore.getState().startNewSessionDraft('')
+      const draft = useUIStore.getState().newSessionDraft!
+      const { rerender } = render(<EmptySession draftRevision={draft.revision} initialWorkDir="" />)
+      expect(screen.getByRole('button', { name: 'Permission mode: default' })).toBeInTheDocument()
+
+      // ContentRouter already mounted the startup draft before New Session
+      // seeded its inherited permission mode.
+      rerender(<EmptySession draftRevision={draft.revision} initialWorkDir="" initialPermissionMode="plan" />)
+      expect(screen.getByRole('button', { name: 'Permission mode: plan' })).toBeInTheDocument()
+
+      fireEvent.click(screen.getByRole('button', { name: 'Permission mode: plan' }))
+      rerender(<EmptySession draftRevision={draft.revision} initialWorkDir="" initialPermissionMode="bypassPermissions" />)
+      expect(screen.getByRole('button', { name: 'Permission mode: auto' })).toBeInTheDocument()
+    })
+
     it('moves to the project it is sent to in place, keeping its mode, permission and model', async () => {
       mocks.createSession.mockResolvedValue({ sessionId: 'moved-draft-session' })
       useSettingsStore.setState({ leanModeEnabled: true })
@@ -3287,6 +3319,33 @@ describe('EmptySession', () => {
 
       expect(screen.getByTestId('model-selector')).toHaveAttribute('data-locked-provider-id', '')
       expect(useSessionRuntimeStore.getState().selections[DRAFT_RUNTIME_SELECTION_KEY]).toBeUndefined()
+    })
+
+    it('does not lock a late inherited standard runtime to the previous Antigravity engine', () => {
+      window.localStorage.setItem('cc-haha-composer-engine', 'antigravity')
+      useProviderStore.setState({
+        antigravity: readyAntigravity,
+        antigravityEnabled: true,
+        hasLoadedProviders: true,
+      })
+      render(<EmptySession />)
+
+      // ContentRouter's startup draft is already mounted when New Session adds
+      // the active session's standard runtime selection.
+      act(() => {
+        useSessionRuntimeStore.getState().setSelection(DRAFT_RUNTIME_SELECTION_KEY, {
+          providerId: 'provider-kimi',
+          modelId: 'Kimi-K3.1-Pro',
+          effortLevel: 'max',
+        })
+      })
+
+      expect(screen.getByTestId('model-selector')).toHaveAttribute('data-locked-provider-id', '')
+      expect(useSessionRuntimeStore.getState().selections[DRAFT_RUNTIME_SELECTION_KEY]).toEqual({
+        providerId: 'provider-kimi',
+        modelId: 'Kimi-K3.1-Pro',
+        effortLevel: 'max',
+      })
     })
 
     it('switches to Antigravity on desktop, isolates model/permission/slash controls, supports isolated worktree, and launches with antigravity-acp', async () => {

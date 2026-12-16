@@ -6,6 +6,7 @@ import {
   THEME_MODES,
   type DarkThemeMode,
   type LightThemeMode,
+  type PermissionMode,
   type ThemeMode,
 } from '../types/settings'
 import {
@@ -323,6 +324,11 @@ export type NewSessionDraft = {
   /** Identifies one composer mount; a new draft gets a new one. */
   revision: number
   /**
+   * Mode inherited from the session active when this draft was opened.
+   * Undefined means the composer follows the Settings default.
+   */
+  permissionMode?: PermissionMode
+  /**
    * Unsent text or attachments, as reported by the composer. Only an empty
    * draft may be moved to the project a "New session" entry asks for; picking
    * a project, model or mode alone is not content.
@@ -392,8 +398,10 @@ type UIStore = {
   /**
    * Opens the retained draft for `workDir`. An empty draft moves there; one
    * with unsent content keeps its project. No `workDir` keeps the draft as is.
+   * Supplying `config` replaces the inherited mode, not the composer's local
+   * user pick. Its presence means the source session's mode was resolved.
    */
-  startNewSessionDraft: (workDir?: string) => void
+  startNewSessionDraft: (workDir?: string, config?: { permissionMode?: PermissionMode }) => void
   /** The composer of draft `revision` reports whether it holds unsent content. */
   setNewSessionDraftContent: (revision: number, hasContent: boolean) => void
   requestDraftWorkspace: (action: DraftWorkspaceAction, originatingTabId?: string | null, originatingView?: ActiveView) => void
@@ -505,21 +513,38 @@ export const useUIStore = create<UIStore>((set) => ({
   setPendingGeneralSettingsCategory: (category) => set({ pendingGeneralSettingsCategory: category }),
   setPendingMemoryPath: (path) => set({ pendingMemoryPath: path }),
   setPendingMarketTarget: (target) => set({ pendingMarketTarget: target }),
-  startNewSessionDraft: (workDir) => set(state => {
+  startNewSessionDraft: (workDir, config) => set(state => {
     const draft = state.newSessionDraft
     if (!draft) {
       return {
         activeView: 'code',
-        newSessionDraft: { workDir: workDir ?? '', revision: ++newSessionDraftRevision, hasContent: false },
+        newSessionDraft: {
+          workDir: workDir ?? '',
+          revision: ++newSessionDraftRevision,
+          hasContent: false,
+          ...(config?.permissionMode ? { permissionMode: config.permissionMode } : {}),
+        },
         draftWorkspaceRequest: null,
       }
     }
     // New-chat navigation returns to the retained composer and never replaces
     // its revision: that would unmount it and silently discard unsent input,
     // attachments and the mode picked in it. An empty one is moved in place;
-    // unsent content keeps the project it was written for.
-    if (workDir === undefined || draft.hasContent || draft.workDir === workDir) return { activeView: 'code' }
-    return { activeView: 'code', newSessionDraft: { ...draft, workDir } }
+    // unsent content keeps the project it was written for. EmptySession keeps
+    // explicit mode picks locally, so this inherited baseline can follow the
+    // source session without replacing a user's selection.
+    const nextWorkDir = workDir === undefined || draft.hasContent ? draft.workDir : workDir
+    const nextPermissionMode = config ? config.permissionMode : draft.permissionMode
+    if (nextWorkDir === draft.workDir && nextPermissionMode === draft.permissionMode) return { activeView: 'code' }
+    const { permissionMode: _previousPermissionMode, ...draftWithoutPermissionMode } = draft
+    return {
+      activeView: 'code',
+      newSessionDraft: {
+        ...draftWithoutPermissionMode,
+        workDir: nextWorkDir,
+        ...(nextPermissionMode ? { permissionMode: nextPermissionMode } : {}),
+      },
+    }
   }),
   setNewSessionDraftContent: (revision, hasContent) => set(state => (
     state.newSessionDraft?.revision === revision && state.newSessionDraft.hasContent !== hasContent

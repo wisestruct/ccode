@@ -88,6 +88,7 @@ import {
   type SidebarProjectOrganization,
   type SidebarProjectSortBy,
 } from './sidebarProjectPreferenceStorage'
+import { startNewSessionDraftFromActiveSession } from '../../lib/newSessionDraftConfig'
 import { useSessionListAutoRefresh } from '../../hooks/useSessionListAutoRefresh'
 import { useLiveSessionActivity } from '../../hooks/useLiveSessionActivity'
 import { useSidebarTransition } from '../../hooks/useSidebarTransition'
@@ -1001,8 +1002,9 @@ export function Sidebar({
 
   const openDraftForWorkDir = useCallback((workDir?: string) => {
     // Do not allocate a standard server session before the user can choose
-    // the immutable agent profile in the new-chat composer.
-    useUIStore.getState().startNewSessionDraft(workDir)
+    // the immutable agent profile in the new-chat composer. Seed the draft
+    // from the session being viewed before clearing the active session.
+    startNewSessionDraftFromActiveSession(workDir)
     const draft = useUIStore.getState().newSessionDraft
     restoreHiddenProjectForWorkDir(draft?.workDir ?? workDir)
     // An empty draft has just moved to the requested project. Only one holding

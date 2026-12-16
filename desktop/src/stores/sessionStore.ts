@@ -19,6 +19,7 @@ import { invalidateRecentProjectsCache } from '../lib/recentProjectsCache'
 import { releaseWorkspaceSession } from '../lib/workspace/releaseSession'
 import { SIDEBAR_PROJECT_SESSION_PREVIEW_LIMIT } from '../lib/sessionListPagination'
 import { resetLiveSessionActivity } from '../hooks/useLiveSessionActivity'
+import { resolveInheritedRuntimeSelection } from '../lib/runtimeSelection'
 import {
   normalizeProjectKeyList,
   readStoredSessionPins,
@@ -950,7 +951,30 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
   },
 
   createSession: async (workDir?: string, options?: CreateSessionOptions) => {
-    const requestedPermissionMode = options?.permissionMode ?? getDefaultSessionPermissionMode()
+    const activeSessionId = get().activeSessionId
+    const activeSession = activeSessionId
+      ? get().sessions.find((session) => session.id === activeSessionId)
+      : undefined
+    // A bare create follows the session the user is looking at: its permission
+    // mode (a 'default' mode keeps following Settings) and its model/effort.
+    const requestedPermissionMode = options?.permissionMode
+      ?? (activeSession?.permissionMode && activeSession.permissionMode !== 'default'
+        ? activeSession.permissionMode as PermissionMode
+        : undefined)
+      ?? getDefaultSessionPermissionMode()
+    // Naming any runtime field means the caller owns the whole launch runtime.
+    // Field-by-field inheritance could pair an explicit new model with an
+    // effort level it does not support.
+    const hasExplicitRuntime = options?.launchProviderId !== undefined
+      || options?.providerId !== undefined
+      || options?.modelId !== undefined
+      || options?.effortLevel !== undefined
+    const inheritedRuntime = hasExplicitRuntime
+      ? undefined
+      : resolveInheritedRuntimeSelection(
+          activeSession,
+          activeSessionId ? useSessionRuntimeStore.getState().selections[activeSessionId] : undefined,
+        )
     const { sessionId: id, workDir: resolvedWorkDir } = await sessionsApi.create({
       ...(workDir ? { workDir } : {}),
       ...(options?.agentProfile ? { agentProfile: options.agentProfile } : {}),
@@ -960,7 +984,14 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
       ...(options?.providerId ? { providerId: options.providerId } : {}),
       ...(options?.modelId ? { modelId: options.modelId } : {}),
       ...(options?.effortLevel ? { effortLevel: options.effortLevel } : {}),
+      // The API only accepts string providers; the official account (null)
+      // needs no hint. Without a draft to carry the pick, seed the new session
+      // here so its first turn and the selector agree with the source session.
+      ...(typeof inheritedRuntime?.providerId === 'string' ? { providerId: inheritedRuntime.providerId } : {}),
+      ...(inheritedRuntime ? { modelId: inheritedRuntime.modelId } : {}),
+      ...(inheritedRuntime?.effortLevel ? { effortLevel: inheritedRuntime.effortLevel } : {}),
     })
+    if (inheritedRuntime) useSessionRuntimeStore.getState().setSelection(id, inheritedRuntime)
     invalidateRecentProjectsCache()
     const now = new Date().toISOString()
     const launchProviderId = options?.launchProviderId ?? options?.providerId
@@ -978,6 +1009,13 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
       agentProfile: options?.agentProfile ?? 'standard',
       ...(launchProviderId ? { runtimeProviderId: launchProviderId } : {}),
       ...(options?.modelId ? { runtimeModelId: options.modelId } : {}),
+      ...(inheritedRuntime
+        ? {
+            runtimeProviderId: inheritedRuntime.providerId,
+            runtimeModelId: inheritedRuntime.modelId,
+            ...(inheritedRuntime.effortLevel ? { effortLevel: inheritedRuntime.effortLevel } : {}),
+          }
+        : {}),
     }
 
     pendingCreatedSessionIds.add(id)

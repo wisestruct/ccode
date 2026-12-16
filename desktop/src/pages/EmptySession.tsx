@@ -271,6 +271,8 @@ function reportDraftWorkspaceStaleRequest() {
 type EmptySessionProps = {
   /** The folder the task starts in; the phone's new-task sheet suggests one. */
   initialWorkDir?: string
+  /** Inherited mode for a freshly opened draft; user picks here override it. */
+  initialPermissionMode?: PermissionMode
   visible?: boolean
   /**
    * Set when this composer is the desktop's retained new-session draft. It
@@ -280,7 +282,7 @@ type EmptySessionProps = {
   draftRevision?: number
 }
 
-export function EmptySession({ initialWorkDir = '', visible = true, draftRevision }: EmptySessionProps = {}) {
+export function EmptySession({ initialWorkDir = '', initialPermissionMode, visible = true, draftRevision }: EmptySessionProps = {}) {
   const t = useTranslation()
   const leanModeEnabled = useSettingsStore((state) => state.leanModeEnabled)
   const agentTeamsEnabled = useSettingsStore((state) => state.agentTeamsEnabled)
@@ -411,9 +413,10 @@ export function EmptySession({ initialWorkDir = '', visible = true, draftRevisio
   const antigravityEnabled = useProviderStore((state) => state.antigravityEnabled)
   const hasLoadedProviders = useProviderStore((state) => state.hasLoadedProviders)
   const discoverAntigravity = useProviderStore((state) => state.discoverAntigravity)
-  // The draft follows the default from Settings until a mode is picked in this
-  // draft. It stays mounted while Settings is open, so a copy taken at mount
-  // would launch the next session in a mode the user had already turned off.
+  // The draft opens in the session mode it inherited (when any), then follows
+  // the default from Settings until a mode is picked in this draft. It stays
+  // mounted while Settings is open, so a copy taken at mount would launch the
+  // next session in a mode the user had already turned off.
   const [pickedPermissionMode, setDraftPermissionMode] = useState<PermissionMode | null>(null)
   const lastPluginReloadSummary = usePluginStore((state) => state.lastReloadSummary)
   const draftRuntimeSelection = useSessionRuntimeStore((state) => state.selections[DRAFT_RUNTIME_SELECTION_KEY])
@@ -429,9 +432,15 @@ export function EmptySession({ initialWorkDir = '', visible = true, draftRevisio
         : 'cc-haha'
       : readLastComposerEngine(),
   )
-  const engine: ComposerEngine = (antigravityAvailable || antigravityPending) ? selectedEngine : 'cc-haha'
+  // A runtime inherited after this draft mounted determines the engine too;
+  // an older Antigravity preference must not turn that standard provider back
+  // into an ACP session.
+  const runtimeEngine: ComposerEngine = draftRuntimeSelection
+    ? draftRuntimeSelection.providerId === ANTIGRAVITY_ACP_PROVIDER_ID ? 'antigravity' : 'cc-haha'
+    : selectedEngine
+  const engine: ComposerEngine = (antigravityAvailable || antigravityPending) ? runtimeEngine : 'cc-haha'
   const isAntigravity = engine === 'antigravity'
-  const draftPermissionMode = pickedPermissionMode ?? defaultPermissionMode
+  const draftPermissionMode = pickedPermissionMode ?? initialPermissionMode ?? defaultPermissionMode
   const lastStandardSelectionRef = useRef<RuntimeSelection | null>(
     draftRuntimeSelection && draftRuntimeSelection.providerId !== ANTIGRAVITY_ACP_PROVIDER_ID
       ? draftRuntimeSelection
@@ -464,7 +473,7 @@ export function EmptySession({ initialWorkDir = '', visible = true, draftRevisio
           current?.modelId !== nextSelection.modelId ||
           current?.effortLevel !== nextSelection.effortLevel
         ) {
-          runtimeStore.setSelection(DRAFT_RUNTIME_SELECTION_KEY, nextSelection)
+          runtimeStore.inheritDraftSelection(nextSelection)
         }
       }
       if (selectedAgentProfile === 'lean') setAgentProfile('standard')
@@ -473,7 +482,7 @@ export function EmptySession({ initialWorkDir = '', visible = true, draftRevisio
       }
     } else if (current?.providerId === ANTIGRAVITY_ACP_PROVIDER_ID) {
       if (lastStandardSelectionRef.current) {
-        runtimeStore.setSelection(DRAFT_RUNTIME_SELECTION_KEY, lastStandardSelectionRef.current)
+        runtimeStore.inheritDraftSelection(lastStandardSelectionRef.current)
       } else {
         runtimeStore.clearSelection(DRAFT_RUNTIME_SELECTION_KEY)
       }

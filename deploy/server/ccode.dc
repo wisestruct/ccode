@@ -53,7 +53,7 @@ RUN set -eu; \
     export DEBIAN_FRONTEND=noninteractive; \
     apt-get update; \
     apt-get install -y --no-install-recommends \
-      ca-certificates git python3 build-essential xz-utils; \
+      ca-certificates git jq python3 build-essential xz-utils; \
     tar -xJf /tmp/node.tar.xz -C /usr/local --strip-components=1; \
     tar -xzf /tmp/bun.tgz -C /tmp; \
     install -m 0755 /tmp/package/bin/bun /usr/local/bin/bun; \

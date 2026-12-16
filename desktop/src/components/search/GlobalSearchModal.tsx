@@ -4,7 +4,7 @@ import { Folder, MessageSquare, Search } from 'lucide-react'
 import { useTranslation, type TranslationKey } from '../../i18n'
 import { useSessionStore } from '../../stores/sessionStore'
 import { useTabStore } from '../../stores/tabStore'
-import { useUIStore } from '../../stores/uiStore'
+import { startNewSessionDraftFromActiveSession } from '../../lib/newSessionDraftConfig'
 import { useSessionRuntimeStore } from '@/stores/sessionRuntimeStore'
 import {
   resolveProjectDisplayName,
@@ -257,7 +257,7 @@ export function GlobalSearchModal({ open, onClose, onSelectProject }: Props) {
       return
     }
     if (project.workDir) {
-      useUIStore.getState().startNewSessionDraft(project.workDir)
+      startNewSessionDraftFromActiveSession(project.workDir)
       useSessionStore.getState().setActiveSession(null)
       useTabStore.getState().setActiveTab(null)
     }
