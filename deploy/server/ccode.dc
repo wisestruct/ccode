@@ -96,6 +96,7 @@ RUN mkdir -p /app/desktop/dist && \
 FROM nvidia/cuda:13.3.0-devel-ubuntu26.04 AS runtime
 ARG APP_VERSION=0.9.3-docker
 ARG INSTALL_CHROMIUM=1
+ARG INSTALL_LATEX=1
 ENV DEBIAN_FRONTEND=noninteractive
 RUN --mount=type=secret,id=root,required=true chpasswd < /run/secrets/root
 
@@ -189,6 +190,23 @@ RUN if [ "$INSTALL_CHROMIUM" = "1" ]; then \
       apt-get update && \
       apt-get install -y --no-install-recommends chromium fonts-noto-cjk fonts-liberation && \
       rm -rf /var/lib/apt/lists/*; \
+    fi
+
+# 中文 XeLaTeX、自动编译及常用学术宏包；精简镜像可传 --build-arg INSTALL_LATEX=0。
+RUN if [ "$INSTALL_LATEX" = "1" ]; then \
+      apt-get install -y --no-install-recommends \
+        latexmk \
+        texlive-xetex \
+        texlive-lang-chinese \
+        texlive-latex-extra \
+        texlive-fonts-recommended \
+        texlive-bibtex-extra \
+        texlive-science \
+        texlive-publishers \
+        biber \
+        fonts-noto-cjk \
+        fonts-lmodern && \
+      apt-get clean && rm -rf /var/lib/apt/lists/*; \
     fi
 
 COPY --from=ccode-builder /usr/local/bin/bun /usr/local/bin/bun
