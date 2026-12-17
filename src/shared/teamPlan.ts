@@ -81,6 +81,10 @@ export const teamPlanRecordSchema = z.object({
   }).passthrough().optional(),
   launch: z.object({
     status: z.enum(['pending', 'running', 'failed']),
+    owner: z.object({
+      processId: z.number().int().positive(),
+      hostname: z.string().min(1),
+    }).passthrough().optional(),
     error: z.string().optional(),
     memberIds: z.record(z.string(), z.string()).optional(),
   }).passthrough().optional(),

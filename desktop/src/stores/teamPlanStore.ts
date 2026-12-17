@@ -23,6 +23,16 @@ const actionRequests = new Map<string, string>()
 let storeEpoch = 0
 const clone = <T,>(value: T): T => JSON.parse(JSON.stringify(value)) as T
 
+function randomRequestId(): string {
+  // randomUUID is unavailable when the desktop web UI is served over LAN HTTP.
+  if (typeof crypto.randomUUID === 'function') return crypto.randomUUID()
+  const bytes = crypto.getRandomValues(new Uint8Array(16))
+  bytes[6] = (bytes[6]! & 0x0f) | 0x40
+  bytes[8] = (bytes[8]! & 0x3f) | 0x80
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
+}
+
 function draftFor(plan: TeamPlanRecord): TeamPlanDraft {
   return { planId: plan.planId, revision: plan.revision, members: clone(plan.members), tasks: clone(plan.tasks), baseline: { members: clone(plan.members), tasks: clone(plan.tasks) }, dirty: false }
 }
@@ -163,7 +173,7 @@ export const useTeamPlanStore = create<TeamPlanState>((set, get) => {
       if (!entry?.plan) return false
       const plan = entry.plan
       const key = `${id}:${plan.planId}:${plan.revision}:${action}`
-      const requestId = actionRequests.get(key) ?? crypto.randomUUID()
+      const requestId = actionRequests.get(key) ?? randomRequestId()
       actionRequests.set(key, requestId)
       const generation = storeEpoch
       const writeEpoch = (writeEpochs.get(id) ?? 0) + 1

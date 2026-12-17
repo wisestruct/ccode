@@ -68,6 +68,21 @@ describe('durable team plan review', () => {
     expect(useTeamPlanStore.getState().bySession.session!.plan?.state).toBe('launching')
   })
 
+  it('approves over LAN HTTP where randomUUID is unavailable', async () => {
+    await load()
+    const originalCrypto = globalThis.crypto
+    vi.stubGlobal('crypto', { getRandomValues: originalCrypto.getRandomValues.bind(originalCrypto) })
+    vi.mocked(teamPlansApi.act).mockResolvedValue({ plan: { ...plan(2), state: 'launching' } })
+    try {
+      expect(await useTeamPlanStore.getState().act('session', 'approve')).toBe(true)
+      const requestId = vi.mocked(teamPlansApi.act).mock.calls[0]![2]
+      expect(requestId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
+      expect(useTeamPlanStore.getState().bySession.session!.plan?.state).toBe('launching')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('does not let an older read overwrite a successful save', async () => {
     await load()
     let resolveRead!: (result: { plan: TeamPlanRecord }) => void

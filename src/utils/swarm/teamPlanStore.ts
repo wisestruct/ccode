@@ -242,7 +242,7 @@ export async function isTeamExecutionApproved(teamName: string, memberName?: str
   return false
 }
 
-export async function approveTeamPlan(teamName: string, identity: TeamPlanIdentity, requestId: string, validated: TeamPlanRecord): Promise<{ plan: TeamPlanRecord; committed: boolean }> {
+export async function approveTeamPlan(teamName: string, identity: TeamPlanIdentity, requestId: string, validated: TeamPlanRecord, owner?: { processId: number; hostname: string }): Promise<{ plan: TeamPlanRecord; committed: boolean }> {
   if (!requestId.trim()) throw new TeamPlanError('requestId is required', 400)
   return locked(teamName, async () => {
     const plan = await requireCurrent(teamName, identity)
@@ -251,7 +251,7 @@ export async function approveTeamPlan(teamName: string, identity: TeamPlanIdenti
     if (plan.state !== 'review_pending') throw new TeamPlanError('Plan is not awaiting review')
     validateTeamPlanGraph(validated, true)
     const now = Date.now()
-    const next: TeamPlanRecord = { ...plan, members: validated.members, state: 'launching', revision: plan.revision + 1, updatedAt: now, approvedSnapshot: { revision: plan.revision, members: structuredClone(validated.members), tasks: structuredClone(plan.tasks), leaderRuntime: structuredClone(plan.leaderRuntime), approvedAt: now, requestId }, launch: { ...plan.launch, status: 'pending' } }
+    const next: TeamPlanRecord = { ...plan, members: validated.members, state: 'launching', revision: plan.revision + 1, updatedAt: now, approvedSnapshot: { revision: plan.revision, members: structuredClone(validated.members), tasks: structuredClone(plan.tasks), leaderRuntime: structuredClone(plan.leaderRuntime), approvedAt: now, requestId }, launch: { ...plan.launch, status: 'pending', ...(owner ? { owner } : {}) } }
     await writePlan(next)
     return { plan: next, committed: true }
   })

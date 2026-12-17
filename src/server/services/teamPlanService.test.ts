@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test'
 import { mkdtemp, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { hostname, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { TeamPlanService } from './teamPlanService.js'
 import { sessionService } from './sessionService.js'
@@ -132,6 +132,48 @@ test('a plan read while the approval is committing does not orphan the launch', 
   expect((await settle('running')).launch?.memberIds).toEqual({ worker: 'child-1' })
   expect(launches).toBe(1)
 })
+test('a second live server reading a shared plan does not reclaim its active launch', async () => {
+  const pending = await ready()
+  let release!: () => void
+  const launchBarrier = new Promise<void>(resolve => { release = resolve })
+  const owner = new TeamPlanService({ validate: async item => item, launch: async () => {
+    await launchBarrier
+    return { memberIds: { worker: 'child-1' } }
+  }, stop: async () => {} })
+  let reclaims = 0
+  const otherServer = new TeamPlanService({
+    validate: async item => item,
+    launch: async () => { throw new Error('must not launch from a read') },
+    stop: async () => {},
+    reclaimUnstarted: async () => { reclaims++; return true },
+  })
+
+  await owner.approve('review', identity(pending))
+  const observed = await otherServer.getForSession('session')
+  release()
+
+  expect(observed?.state).toBe('launching')
+  expect(reclaims).toBe(0)
+  expect((await settle('running')).launch?.memberIds).toEqual({ worker: 'child-1' })
+})
+
+test('an exited launch owner can still be recovered as a failed unstarted launch', async () => {
+  const pending = await ready()
+  const child = Bun.spawn([process.execPath, '--no-env-file', '-e', ''], { stdout: 'ignore', stderr: 'ignore' })
+  await child.exited
+  await approveTeamPlan('review', identity(pending), 'request', pending, { processId: child.pid, hostname: hostname() })
+  let reclaims = 0
+  const restarted = new TeamPlanService({
+    validate: async item => item,
+    launch: async () => { throw new Error('must never replay') },
+    stop: async () => {},
+    reclaimUnstarted: async () => { reclaims++; return true },
+  })
+
+  expect((await restarted.getForSession('session'))?.state).toBe('launch_failed')
+  expect(reclaims).toBe(1)
+})
+
 test('validation failure starts no process; launch failure requires explicit review retry', async () => {
   let calls = 0
   const plan = await ready()
@@ -311,6 +353,7 @@ test('launch transitions preserve future persisted launch metadata', async () =>
   const service = new TeamPlanService({ validate: async item => item, launch: async () => ({ memberIds: { worker: 'fixture-child' } }), stop: async () => {} })
   await service.approve('review', identity(enriched))
   const running = await settle('running')
+  expect(running.launch?.owner?.processId).toBe(process.pid)
   expect(running.launch?.futureLaunch).toEqual({ retained: true })
   const cold = new TeamPlanService({ validate: async item => item, launch: async () => ({ memberIds: {} }), stop: async () => {}, isRunning: () => false })
   const interrupted = await cold.getForSession('session')

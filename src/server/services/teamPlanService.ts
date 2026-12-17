@@ -1,3 +1,4 @@
+import { hostname } from 'node:os'
 import { setTimeout as delay } from 'node:timers/promises'
 import { ApiError } from '../middleware/errorHandler.js'
 import { sessionService } from './sessionService.js'
@@ -56,9 +57,25 @@ async function assertTeamPlanSessionSupported(sessionId: string, signal?: AbortS
   if (info?.agentProfile === 'lean') throw new TeamPlanError('Agent teams are unavailable in lean sessions', 400)
 }
 
+function hasLiveLaunchOwner(plan: TeamPlanRecord): boolean {
+  const owner = plan.launch?.owner
+  if (!owner) return false
+  // A shared filesystem can outlive this host, but its process IDs cannot be
+  // checked here. Leave that launch alone rather than reclaiming active work.
+  if (owner.hostname !== hostname()) return true
+  try {
+    process.kill(owner.processId, 0)
+    return true
+  } catch (error) {
+    // Another user's live process may not be signalable by this server.
+    return (error as NodeJS.ErrnoException).code === 'EPERM'
+  }
+}
+
 /** Only trusted HTTP/UI actions call approve; model tools import the draft store only. */
 export class TeamPlanService {
   private launches = new Map<string, Promise<void>>()
+  private readonly launchOwner = { processId: process.pid, hostname: hostname() }
   /** Approvals whose plan may already read `launching` before its launch is registered. */
   private approving = new Set<string>()
   constructor(private runtime: TeamPlanRuntimeAdapter = defaultRuntime) {}
@@ -84,6 +101,9 @@ export class TeamPlanService {
     }
     // A server restart lost ownership of an unfinished launch. Never silently replay it.
     if (plan?.state === 'launching' && !this.launches.has(plan.planId) && !this.approving.has(plan.planId)) {
+      // A second server shares the durable plan but not this process's maps.
+      // A live approval owner proves this GET is not a cold-start recovery.
+      if (hasLiveLaunchOwner(plan)) return findTeamPlanForSession(sessionId)
       // One that had started no member failed like any launch: the user can
       // approve it again. Otherwise work may have started.
       if (await this.runtime.reclaimUnstarted?.(plan).catch(() => false)) {
@@ -164,7 +184,7 @@ export class TeamPlanService {
     options.signal?.throwIfAborted()
     this.approving.add(current.planId)
     try {
-      const result = await approveTeamPlan(teamName, action, action.requestId, validated)
+      const result = await approveTeamPlan(teamName, action, action.requestId, validated, this.launchOwner)
       if (result.committed) this.start(result.plan)
       return result.plan
     } finally {
