@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
 import * as fs from 'node:fs/promises'
 import * as os from 'node:os'
 import * as path from 'node:path'
@@ -23,6 +23,7 @@ describe('remote standalone server mode & remote-desktop authorization', () => {
     WORKSPACE_ROOTS_ENV,
     'SERVER_AUTH_REQUIRED',
     'CC_HAHA_LOCAL_ACCESS_TOKEN',
+    'CC_HAHA_SERVER_AUTO_BOOTSTRAP',
     'ANTHROPIC_API_KEY',
   ]
 
@@ -42,6 +43,7 @@ describe('remote standalone server mode & remote-desktop authorization', () => {
     process.env[SERVER_MODE_ENV] = 'remote'
     process.env[WORKSPACE_ROOTS_ENV] = workspaceDir
     process.env.CC_HAHA_LOCAL_ACCESS_TOKEN = 'local-internal-secret-token-123456'
+    delete process.env.CC_HAHA_SERVER_AUTO_BOOTSTRAP
   })
 
   afterEach(async () => {
@@ -63,6 +65,41 @@ describe('remote standalone server mode & remote-desktop authorization', () => {
     expect(await auth.hasConfiguredAuth()).toBe(false)
     const { token } = await auth.createToken('web-browser')
     expect(await auth.validateToken(token)).toBe(true)
+  })
+
+  test('prints a usable startup token when explicitly requested despite disabled bootstrap', async () => {
+    process.env.CC_HAHA_SERVER_AUTO_BOOTSTRAP = '0'
+    const auth = new ServerAdminAuthService()
+    const manual = await auth.createToken('workstation')
+    const logSpy = spyOn(console, 'log').mockImplementation(() => undefined)
+
+    try {
+      server = startServer(0, '127.0.0.1', { printStartupToken: true })
+      const baseUrl = `http://127.0.0.1:${server.port}`
+      let startupToken: string | undefined
+      const deadline = Date.now() + 2_000
+      while (!startupToken && Date.now() < deadline) {
+        const output = logSpy.mock.calls.map(call => call.join(' ')).join('\n')
+        startupToken = output.match(/cch_srv_[A-Za-z0-9_-]{43}/)?.[0]
+        if (!startupToken) await Bun.sleep(10)
+      }
+
+      expect(startupToken).toBeDefined()
+      if (!startupToken) throw new Error('expected startup token in server logs')
+      for (const token of [manual.token, startupToken]) {
+        const response = await fetch(`${baseUrl}/api/status`, {
+          headers: { Authorization: `Bearer ${token}` },
+        })
+        expect(response.status).toBe(200)
+      }
+
+      const { tokens } = await auth.listTokens()
+      expect(tokens).toHaveLength(2)
+      expect(tokens.filter(record => record.id === 'system:startup')).toHaveLength(1)
+      expect(tokens.find(record => record.id === manual.record.id)?.tokenHash).toBe(manual.record.tokenHash)
+    } finally {
+      logSpy.mockRestore()
+    }
   })
 
   test('enforces admin auth in remote mode, grants remote-desktop management, and isolates h5-browser', async () => {

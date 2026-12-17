@@ -35,6 +35,7 @@ describe('claude-haha server CLI subcommands', () => {
     expect(code).toBe(0)
     expect(err).toEqual([])
     expect(out.join('\n')).toBe(formatServerCliHelp())
+    expect(out.join('\n')).toContain('--print-startup-token')
   })
 
   test('creates, lists, validates, and revokes named admin tokens storing only SHA-256 hashes', async () => {

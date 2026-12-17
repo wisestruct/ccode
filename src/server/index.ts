@@ -288,7 +288,11 @@ function isTerminalOriginAllowed(
   }
 }
 
-export function startServer(port = PORT, host = HOST) {
+export function startServer(
+  port = PORT,
+  host = HOST,
+  options: { printStartupToken?: boolean } = {},
+) {
   // Everything before this point is module loading. When a host reports that
   // the sidecar "never started listening", this line splits that time from
   // the work below that still runs before Bun.serve binds (#1746).
@@ -329,11 +333,23 @@ export function startServer(port = PORT, host = HOST) {
     process.env.SERVER_AUTH_REQUIRED === '1' ||
     serverMode === 'remote'
   if (serverMode === 'remote' && !migrationMaintenance.isActive) {
-    void new ServerAdminAuthService().ensureBootstrapToken({ host, serverMode }).then((bootstrap) => {
-      if (bootstrap.created) {
-        console.log(`[Server] Generated initial administrator token ("bootstrap"): ${bootstrap.token}`)
-      }
-    }).catch(() => undefined)
+    const authService = new ServerAdminAuthService()
+    if (options.printStartupToken) {
+      void authService.rotateStartupToken().then((startup) => {
+        console.log(`[Server] Generated startup administrator token: ${startup.token}`)
+      }).catch((error) => {
+        console.error(
+          '[Server] Failed to generate startup administrator token:',
+          error instanceof Error ? error.message : String(error),
+        )
+      })
+    } else {
+      void authService.ensureBootstrapToken({ host, serverMode }).then((bootstrap) => {
+        if (bootstrap.created) {
+          console.log(`[Server] Generated initial administrator token ("bootstrap"): ${bootstrap.token}`)
+        }
+      }).catch(() => undefined)
+    }
   }
   const h5AccessService = new H5AccessService()
 
@@ -1399,5 +1415,7 @@ process.on('exit', () => {
 
 // Direct execution
 if (import.meta.main) {
-  startServer()
+  startServer(PORT, HOST, {
+    printStartupToken: process.argv.includes('--print-startup-token'),
+  })
 }

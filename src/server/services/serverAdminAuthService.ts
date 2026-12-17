@@ -33,6 +33,7 @@ export type BootstrapServerAdminTokenResult =
 
 const TOKEN_HASH_RE = /^[a-f0-9]{64}$/
 const TOKEN_PREFIX = 'cch_srv_'
+const STARTUP_TOKEN_ID = 'system:startup'
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
@@ -65,6 +66,21 @@ function normalizeTokenName(name: string | undefined): string {
   const trimmed = name?.trim().replace(/[\r\n\t]+/g, ' ') ?? ''
   if (!trimmed) return 'default'
   return trimmed.slice(0, 80)
+}
+
+function issueAdminToken(id: string, name: string): CreateServerAdminTokenResult {
+  const token = `${TOKEN_PREFIX}${randomBytes(32).toString('base64url')}`
+  return {
+    token,
+    record: {
+      id,
+      name: normalizeTokenName(name),
+      tokenHash: hashAdminToken(token),
+      tokenPreview: createAdminTokenPreview(token),
+      createdAt: new Date().toISOString(),
+      lastUsedAt: null,
+    },
+  }
 }
 
 function normalizeTokenRecord(value: unknown): ServerAdminTokenRecord | null {
@@ -238,21 +254,30 @@ export class ServerAdminAuthService {
   async createToken(name?: string): Promise<CreateServerAdminTokenResult> {
     return enqueueFileMutation(this.filePath(), async () => {
       const doc = await this.readDocument()
-      const token = `${TOKEN_PREFIX}${randomBytes(32).toString('base64url')}`
-      const record: ServerAdminTokenRecord = {
-        id: randomUUID(),
-        name: normalizeTokenName(name),
-        tokenHash: hashAdminToken(token),
-        tokenPreview: createAdminTokenPreview(token),
-        createdAt: new Date().toISOString(),
-        lastUsedAt: null,
-      }
+      const created = issueAdminToken(randomUUID(), name ?? 'default')
       await this.writeDocument({
         ...doc,
         schemaVersion: CURRENT_SERVER_AUTH_SCHEMA_VERSION,
-        tokens: [...doc.tokens, record],
+        tokens: [...doc.tokens, created.record],
       })
-      return { token, record }
+      return created
+    })
+  }
+
+  async rotateStartupToken(): Promise<CreateServerAdminTokenResult> {
+    return enqueueFileMutation(this.filePath(), async () => {
+      const doc = await this.readDocument()
+      const created = issueAdminToken(STARTUP_TOKEN_ID, 'startup')
+      await this.writeDocument({
+        ...doc,
+        schemaVersion: CURRENT_SERVER_AUTH_SCHEMA_VERSION,
+        tokens: [
+          ...doc.tokens.filter(record => record.id !== STARTUP_TOKEN_ID),
+          created.record,
+        ],
+      })
+      lastUsedWriteTimestamps.delete(STARTUP_TOKEN_ID)
+      return created
     })
   }
 

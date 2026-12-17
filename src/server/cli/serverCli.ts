@@ -84,6 +84,7 @@ export function formatServerCliHelp(): string {
     '  --pair                 Always generate a fresh one-time pairing code on startup',
     '  --no-adapters          Do not supervise configured IM adapter processes',
     '  --cli-path <path>      Override spawned Claude CLI binary path',
+    '  --print-startup-token  Print and rotate the dedicated startup administrator token',
     '',
     'Pair, Token & Status Options:',
     '  --name <label>         Display name for `token create` (default: "default")',
@@ -487,6 +488,7 @@ async function runStartSubcommand(
   const disableAdapters =
     hasFlag(args, '--no-adapters') ||
     env[SERVER_NO_ADAPTERS_ENV] === '1'
+  const printStartupToken = hasFlag(args, '--print-startup-token')
 
   env[SERVER_MODE_ENV] = 'remote'
   env.SERVER_HOST = host
@@ -497,11 +499,12 @@ async function runStartSubcommand(
     env[LOCAL_ACCESS_TOKEN_ENV] = randomBytes(32).toString('base64url')
   }
 
-  const authService = new ServerAdminAuthService(env)
-  const bootstrap = await authService.ensureBootstrapToken({
-    host,
-    serverMode: 'remote',
-  })
+  const bootstrap = printStartupToken
+    ? { created: false as const }
+    : await new ServerAdminAuthService(env).ensureBootstrapToken({
+      host,
+      serverMode: 'remote',
+    })
   if (bootstrap.created) {
     io.stdout('========================================================================')
     io.stdout('[CC-Haha Server] Generated initial administrator token ("bootstrap"):')
@@ -514,7 +517,7 @@ async function runStartSubcommand(
   }
 
   const { startServer } = await import('../index.js')
-  const server = startServer(port, host)
+  const server = startServer(port, host, { printStartupToken })
   const actualPort = server.port
   const addresses = collectReachableServerAddresses(actualPort, { publicUrl })
   const wantPair = bootstrap.created || hasFlag(args, '--pair')
