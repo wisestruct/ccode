@@ -287,6 +287,8 @@ describe('Browser Use API routing and security boundaries', () => {
     const managedRes = await handleBrowserUseUiApi(
       new Request('http://127.0.0.1/api/browser-use/chrome/launch-managed', {
         method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ browserId: 'firefox' }),
       }),
       new URL('http://127.0.0.1/api/browser-use/chrome/launch-managed'),
       ['api', 'browser-use', 'chrome', 'launch-managed'],
@@ -294,6 +296,10 @@ describe('Browser Use API routing and security boundaries', () => {
     )
     expect(managedRes.status).toBe(200)
     expect((await managedRes.json()).ok).toBe(true)
+    expect(calls).toContainEqual({
+      method: 'launchManagedChrome',
+      args: [{ browserId: 'firefox', headless: undefined }],
+    })
 
     const disconnectRes = await handleBrowserUseUiApi(
       new Request('http://127.0.0.1/api/browser-use/chrome/disconnect', {

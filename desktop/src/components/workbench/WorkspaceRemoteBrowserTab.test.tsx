@@ -167,16 +167,16 @@ describe('WorkspaceRemoteBrowserTab', () => {
     )
   })
 
-  it('offers one-click Launch Remote Chrome recovery when remote Chrome is not running yet', async () => {
+  it('automatically launches the default Firefox-capable browser recovery and reconnects', async () => {
     const launchSpy = vi.spyOn(browserUseApi, 'launchManagedChrome').mockResolvedValue({
       ok: true,
-      chrome: { mode: 'managed', detectedBrowsers: [] },
+      chrome: { mode: 'managed', browserId: 'firefox', browserName: 'Firefox', detectedBrowsers: [] },
       status: {
         enabled: true,
         preferredTarget: 'chrome',
         activeTarget: 'chrome',
         workspaceAvailable: false,
-        chrome: { mode: 'managed', detectedBrowsers: [] },
+        chrome: { mode: 'managed', browserId: 'firefox', browserName: 'Firefox', detectedBrowsers: [] },
         controlState: 'idle',
         tabs: [],
         config: {
@@ -218,12 +218,34 @@ describe('WorkspaceRemoteBrowserTab', () => {
       ws.onclose?.()
     })
 
-    const launchBtn = await screen.findByRole('button', { name: 'Launch Remote Chrome' })
-    fireEvent.click(launchBtn)
-
     await waitFor(() => {
       expect(launchSpy).toHaveBeenCalledTimes(1)
       expect(MockWebSocket.instances).toHaveLength(2)
     })
+    // Leaving browserId unset lets the server choose Firefox when Chrome is absent.
+    expect(launchSpy).toHaveBeenCalledWith()
+
+    const reconnected = MockWebSocket.instances[1]!
+    act(() => {
+      reconnected.onopen?.()
+      reconnected.onmessage?.({
+        data: JSON.stringify({
+          type: 'frame',
+          tabId: 'firefox-context-1',
+          data: 'ZmlyZWZveC1mcmFtZQ==',
+          format: 'jpeg',
+          width: 1280,
+          height: 800,
+          url: 'about:blank',
+          title: 'Firefox',
+          controlState: 'idle',
+        }),
+      })
+    })
+    expect(await screen.findByAltText('Remote Browser Live View')).toHaveAttribute(
+      'src',
+      'data:image/jpeg;base64,ZmlyZWZveC1mcmFtZQ==',
+    )
+    expect(launchSpy).toHaveBeenCalledTimes(1)
   })
 })

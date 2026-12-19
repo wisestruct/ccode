@@ -44,6 +44,7 @@ export type DetectedBrowserId =
   | 'edge'
   | 'brave'
   | 'chromium'
+  | 'firefox'
 
 export type DetectedBrowserInfo = {
   id: DetectedBrowserId

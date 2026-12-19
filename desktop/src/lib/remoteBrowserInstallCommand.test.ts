@@ -8,6 +8,7 @@ describe('remoteBrowserInstallCommand', () => {
   it('detects missing Chromium-based browser error messages', () => {
     expect(isNoChromiumBrowserError('No Chromium-based browser (Chrome, Edge, Brave, Chromium) was detected on this machine.')).toBe(true)
     expect(isNoChromiumBrowserError('No compatible Chromium browser was detected on this machine.')).toBe(true)
+    expect(isNoChromiumBrowserError('No supported browser (Chrome, Edge, Brave, Chromium, Firefox) was detected on this machine.')).toBe(true)
     expect(isNoChromiumBrowserError('System Chrome is not connected')).toBe(false)
     expect(isNoChromiumBrowserError(null)).toBe(false)
   })

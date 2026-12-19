@@ -73,13 +73,14 @@ describe('browserUse/chromeDiscovery', () => {
     const linuxFs = createMemoryFs({
       '/usr/bin/google-chrome-stable': '',
       '/usr/bin/chromium': '',
+      '/usr/bin/firefox': '',
     })
     const linux = detectInstalledBrowsers({
       platform: 'linux',
       env: { HOME: '/home/tester' },
       fs: linuxFs.fs,
     })
-    expect(linux.map(b => b.id)).toEqual(['chrome', 'chromium'])
+    expect(linux.map(b => b.id)).toEqual(['chrome', 'chromium', 'firefox'])
   })
 
   it('parses DevToolsActivePort content safely', () => {
@@ -258,6 +259,102 @@ describe('browserUse/chromeDiscovery', () => {
 
     await manager.disconnect()
     expect(killed).toBe(true)
+  })
+
+  it('falls back to managed Firefox with an isolated profile and WebDriver BiDi endpoint when Chrome is absent', async () => {
+    const { fs, dirs } = createMemoryFs({
+      '/usr/bin/firefox': '',
+    })
+
+    let spawnedCmd = ''
+    let spawnedArgs: string[] = []
+    let chromiumFactoryCalled = false
+    let connectedUrl = ''
+
+    const fakeChild = new EventEmitter() as ChildProcess & {
+      stderr: PassThrough
+      killed: boolean
+      exitCode: number | null
+      pid: number
+    }
+    fakeChild.stderr = new PassThrough()
+    fakeChild.killed = false
+    fakeChild.exitCode = null
+    fakeChild.pid = 0
+    fakeChild.kill = (() => {
+      fakeChild.killed = true
+      fakeChild.exitCode = 0
+      queueMicrotask(() => fakeChild.emit('exit', 0, null))
+      return true
+    }) as ChildProcess['kill']
+
+    const mockTransport = new MockCdpTransport('chrome')
+    mockTransport.onCommand('Browser.getVersion', () => ({
+      product: 'Firefox/162.0.1',
+    }))
+
+    const manager = new ChromeConnectionManager({
+      platform: 'linux',
+      env: {
+        HOME: '/home/tester',
+        DISPLAY: ':1',
+        CLAUDE_CONFIG_DIR: '/tmp/test-claude-cfg',
+      },
+      fs,
+      getUid: () => 1000,
+      spawnFn: ((cmd: string, args: string[]) => {
+        spawnedCmd = cmd
+        spawnedArgs = args
+        setTimeout(() => {
+          fakeChild.stderr.write(
+            'WebDriver BiDi listening on ws://127.0.0.1:45678\n',
+          )
+        }, 10)
+        return fakeChild
+      }) as typeof import('node:child_process').spawn,
+      transportFactory: async () => {
+        chromiumFactoryCalled = true
+        throw new Error('Firefox must not use the Chromium transport factory')
+      },
+      firefoxTransportFactory: async url => {
+        connectedUrl = url
+        return mockTransport
+      },
+    })
+
+    const state = await manager.launchManagedChrome()
+    expect(state.mode).toBe('managed')
+    expect(state.browserId).toBe('firefox')
+    expect(state.port).toBe(45678)
+    expect(state.wsEndpoint).toBe('ws://127.0.0.1:45678/session')
+    expect(connectedUrl).toBe('ws://127.0.0.1:45678/session')
+    expect(chromiumFactoryCalled).toBe(false)
+    expect(spawnedCmd).toBe('/usr/bin/firefox')
+    expect(spawnedArgs).toContain('--remote-debugging-port')
+    expect(spawnedArgs).not.toContain('--remote-debugging-port=0')
+    expect(spawnedArgs).not.toContain('--no-sandbox')
+    expect(spawnedArgs.some(arg => arg.startsWith('--user-data-dir='))).toBe(false)
+    const profileIndex = spawnedArgs.indexOf('--profile')
+    expect(spawnedArgs[profileIndex + 1]).toBe(
+      '/tmp/test-claude-cfg/browser-profiles/managed-firefox',
+    )
+    expect(dirs.has('/tmp/test-claude-cfg/browser-profiles/managed-firefox')).toBe(true)
+
+    await manager.disconnect()
+  })
+
+  it('does not offer the Chromium Live Attach flow for Firefox', async () => {
+    const { fs } = createMemoryFs({ '/usr/bin/firefox': '' })
+    const manager = new ChromeConnectionManager({
+      platform: 'linux',
+      env: { HOME: '/home/tester' },
+      fs,
+    })
+
+    const state = await manager.connectLiveAttach({ browserId: 'firefox' })
+    expect(state.mode).toBe('remote_debugging_not_enabled')
+    expect(state.guidance).toContain('Managed Isolated Browser')
+    expect(state.guidance).not.toContain('chrome://inspect')
   })
 
   it('resets state on unexpected disconnect/exit and supports runtime updateOptions', async () => {

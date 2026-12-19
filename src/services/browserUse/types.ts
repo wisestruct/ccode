@@ -199,6 +199,7 @@ export type DetectedBrowserId =
   | 'edge'
   | 'brave'
   | 'chromium'
+  | 'firefox'
 
 export interface DetectedBrowserInfo {
   id: DetectedBrowserId

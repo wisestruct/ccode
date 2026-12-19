@@ -62,6 +62,16 @@ export function getManagedChromeProfileDir(
   )
 }
 
+export function getManagedFirefoxProfileDir(
+  env: NodeJS.ProcessEnv = process.env,
+): string {
+  return join(
+    resolveClaudeConfigDir(env),
+    'browser-profiles',
+    'managed-firefox',
+  )
+}
+
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }

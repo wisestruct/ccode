@@ -9,7 +9,11 @@ import {
 import { isIP } from 'node:net'
 import { homedir } from 'node:os'
 import { posix, win32 } from 'node:path'
-import { getManagedChromeProfileDir } from './config'
+import {
+  getManagedChromeProfileDir,
+  getManagedFirefoxProfileDir,
+} from './config'
+import { FirefoxBidiTransport } from './firefoxBidiTransport'
 import type {
   CdpTransport,
   ChromeConnectionState,
@@ -207,6 +211,17 @@ function getCandidateSpecs(
       ],
       userDataDir: join(configHome, 'chromium'),
     },
+    {
+      id: 'firefox',
+      name: 'Firefox',
+      executablePaths: [
+        '/usr/bin/firefox',
+        '/usr/local/bin/firefox',
+        '/snap/bin/firefox',
+        '/opt/firefox/firefox',
+      ],
+      userDataDir: join(home, '.mozilla', 'firefox'),
+    },
   ]
 }
 
@@ -336,6 +351,7 @@ export interface ChromeConnectionManagerOptions {
   approvalTimeoutMs?: number
   spawnFn?: typeof spawn
   transportFactory?: ChromeTransportFactory
+  firefoxTransportFactory?: ChromeTransportFactory
   customExecutablePath?: string
   customUserDataDir?: string
   getUid?: () => number
@@ -363,6 +379,7 @@ export class ChromeConnectionManager {
   private readonly approvalTimeoutMs: number
   private readonly spawnFn: typeof spawn
   private readonly transportFactory: ChromeTransportFactory
+  private readonly firefoxTransportFactory: ChromeTransportFactory
   private readonly getUid?: () => number
   private customExecutablePath?: string
   private customUserDataDir?: string
@@ -390,6 +407,17 @@ export class ChromeConnectionManager {
         const transport = new DirectCdpWebSocketTransport({
           wsUrl: wsEndpoint,
           kind: 'chrome',
+          connectTimeoutMs: 10_000,
+          defaultCommandTimeoutMs: this.approvalTimeoutMs,
+        })
+        await transport.connect()
+        return transport
+      })
+    this.firefoxTransportFactory =
+      options.firefoxTransportFactory ??
+      (async (wsEndpoint: string) => {
+        const transport = new FirefoxBidiTransport({
+          wsUrl: wsEndpoint,
           connectTimeoutMs: 10_000,
           defaultCommandTimeoutMs: this.approvalTimeoutMs,
         })
@@ -517,6 +545,18 @@ export class ChromeConnectionManager {
     const targetBrowser = options.browserId
       ? detected.find(b => b.id === options.browserId)
       : detected.find(b => b.hasDevToolsActivePort) ?? detected[0]
+
+    if (targetBrowser?.id === 'firefox') {
+      this.state = {
+        mode: 'remote_debugging_not_enabled',
+        browserId: targetBrowser.id,
+        browserName: targetBrowser.name,
+        detectedBrowsers: detected,
+        guidance:
+          'Firefox uses Managed Isolated Browser launch; Live Attach is available for Chromium browsers only.',
+      }
+      return this.getState()
+    }
 
     if (!targetBrowser || !targetBrowser.hasDevToolsActivePort) {
       this.state = {
@@ -678,16 +718,19 @@ export class ChromeConnectionManager {
       this.state = {
         mode: 'remote_debugging_not_enabled',
         detectedBrowsers: detected,
-        error: 'No Chromium-based browser (Chrome, Edge, Brave, Chromium) was detected on this machine.',
-        guidance: 'Install Google Chrome or configure chromeBinaryPath in settings.',
+        error: 'No supported browser (Chrome, Edge, Brave, Chromium, Firefox) was detected on this machine.',
+        guidance: 'Install Google Chrome or Firefox, or configure chromeBinaryPath for a Chromium browser in settings.',
       }
       return this.getState()
     }
 
     await this.disconnect()
 
-    let profileDir = getManagedChromeProfileDir(this.env)
+    let profileDir = targetBrowser.id === 'firefox'
+      ? getManagedFirefoxProfileDir(this.env)
+      : getManagedChromeProfileDir(this.env)
     const isSnapChromium =
+      targetBrowser.id !== 'firefox' &&
       this.platform === 'linux' &&
       targetBrowser.executablePath.startsWith('/snap/')
     if (isSnapChromium && profileDir.split('/').some((seg) => seg.startsWith('.') && seg.length > 1)) {
@@ -699,9 +742,11 @@ export class ChromeConnectionManager {
     }
     this.fsApi.mkdirSync(profileDir, { recursive: true })
 
-    // Remove any stale DevToolsActivePort from a previous managed run
+    // Remove any stale DevToolsActivePort from a previous managed Chromium run
     const managedActivePort = joinForPlatform(this.platform, profileDir, 'DevToolsActivePort')
-    this.tryRemoveStaleActivePort(managedActivePort)
+    if (targetBrowser.id !== 'firefox') {
+      this.tryRemoveStaleActivePort(managedActivePort)
+    }
 
     const isHeadlessLinuxHost =
       this.platform === 'linux' &&
@@ -717,25 +762,37 @@ export class ChromeConnectionManager {
       this.getUid() === 0
     const needsNoSandbox = isContainerized || isRootUser
 
-    const args = [
-      `--user-data-dir=${profileDir}`,
-      '--remote-debugging-port=0',
-      '--no-first-run',
-      '--no-default-browser-check',
-      '--disable-background-networking',
-      '--window-size=1280,800',
-      // Keep the compositor ticking when Managed Chrome runs on a headless
-      // Mac mini, a locked/asleep display, or behind other windows so CDP
-      // Page.startScreencast never stalls at 0 FPS.
-      '--disable-background-timer-throttling',
-      '--disable-backgrounding-occluded-windows',
-      '--disable-renderer-backgrounding',
-      '--disable-features=CalculateNativeWinOcclusion',
-      ...(useHeadless ? ['--headless=new'] : []),
-      ...(isContainerized ? ['--disable-dev-shm-usage'] : []),
-      ...(needsNoSandbox ? ['--no-sandbox'] : []),
-      'about:blank',
-    ]
+    const args = targetBrowser.id === 'firefox'
+      ? [
+          '--no-remote',
+          '--new-instance',
+          '--profile',
+          profileDir,
+          '--remote-debugging-port',
+          '0',
+          '--no-first-run',
+          ...(useHeadless ? ['--headless'] : []),
+          'about:blank',
+        ]
+      : [
+          `--user-data-dir=${profileDir}`,
+          '--remote-debugging-port=0',
+          '--no-first-run',
+          '--no-default-browser-check',
+          '--disable-background-networking',
+          '--window-size=1280,800',
+          // Keep the compositor ticking when Managed Chrome runs on a headless
+          // Mac mini, a locked/asleep display, or behind other windows so CDP
+          // Page.startScreencast never stalls at 0 FPS.
+          '--disable-background-timer-throttling',
+          '--disable-backgrounding-occluded-windows',
+          '--disable-renderer-backgrounding',
+          '--disable-features=CalculateNativeWinOcclusion',
+          ...(useHeadless ? ['--headless=new'] : []),
+          ...(isContainerized ? ['--disable-dev-shm-usage'] : []),
+          ...(needsNoSandbox ? ['--no-sandbox'] : []),
+          'about:blank',
+        ]
 
     const child = this.spawnFn(targetBrowser.executablePath, args, {
       stdio: ['ignore', 'ignore', 'pipe'],
@@ -752,6 +809,7 @@ export class ChromeConnectionManager {
         child,
         managedActivePort,
         timeoutMs,
+        targetBrowser.id,
       )
       wsEndpoint = discovered.wsEndpoint
       port = discovered.port
@@ -769,7 +827,10 @@ export class ChromeConnectionManager {
     }
 
     try {
-      const transport = await this.transportFactory(wsEndpoint)
+      const transportFactory = targetBrowser.id === 'firefox'
+        ? this.firefoxTransportFactory
+        : this.transportFactory
+      const transport = await transportFactory(wsEndpoint)
       const version = await transport.send<{ product?: string }>(
         'Browser.getVersion',
         undefined,
@@ -781,7 +842,7 @@ export class ChromeConnectionManager {
         mode: 'managed',
         browserId: targetBrowser.id,
         browserName: targetBrowser.name,
-        browserVersion: version.product || 'Chrome',
+        browserVersion: version.product || targetBrowser.name,
         wsEndpoint,
         userDataDir: profileDir,
         port,
@@ -964,13 +1025,29 @@ export class ChromeConnectionManager {
     child: ChildProcess,
     activePortPath: string,
     timeoutMs: number,
+    browserId: DetectedBrowserId,
   ): Promise<{ wsEndpoint: string; port: number }> {
     return new Promise((resolve, reject) => {
       let settled = false
       let stderrBuf = ''
+      const isFirefox = browserId === 'firefox'
+      const browserName = isFirefox ? 'Firefox' : 'Chrome'
 
       const onStderrData = (chunk: Buffer | string) => {
         stderrBuf += chunk.toString()
+        if (isFirefox) {
+          const match =
+            /WebDriver BiDi listening on (ws:\/\/(?:127\.0\.0\.1|localhost|\[::1\]):(\d+))(?:\/session)?/i.exec(
+              stderrBuf,
+            )
+          if (match?.[1] && match[2]) {
+            finish({
+              wsEndpoint: `${match[1]}/session`,
+              port: Number(match[2]),
+            })
+          }
+          return
+        }
         const match =
           /DevTools listening on (ws:\/\/(?:127\.0\.0\.1|localhost|\[::1\]):(\d+)\/devtools\/browser\/[^\s]+)/i.exec(
             stderrBuf,
@@ -983,7 +1060,7 @@ export class ChromeConnectionManager {
       const onChildError = (err: Error) => {
         finish(
           null,
-          new Error(`Failed to spawn Managed Chrome: ${err.message}`),
+          new Error(`Failed to spawn Managed ${browserName}: ${err.message}`),
         )
       }
 
@@ -992,7 +1069,7 @@ export class ChromeConnectionManager {
         finish(
           null,
           new Error(
-            `Managed Chrome exited before DevTools endpoint became ready (code=${code}, signal=${signal})${stderrTail ? `: ${stderrTail}` : ''}`,
+            `Managed ${browserName} exited before ${isFirefox ? 'WebDriver BiDi' : 'DevTools'} endpoint became ready (code=${code}, signal=${signal})${stderrTail ? `: ${stderrTail}` : ''}`,
           ),
         )
       }
@@ -1019,12 +1096,13 @@ export class ChromeConnectionManager {
         finish(
           null,
           new Error(
-            `Timed out waiting for Managed Chrome DevTools endpoint after ${timeoutMs}ms`,
+            `Timed out waiting for Managed ${browserName} ${isFirefox ? 'WebDriver BiDi' : 'DevTools'} endpoint after ${timeoutMs}ms`,
           ),
         )
       }, timeoutMs)
 
       const poll = setInterval(() => {
+        if (isFirefox) return
         const parsed = readDevToolsActivePortFile(activePortPath, this.fsApi)
         if (parsed) {
           finish({ wsEndpoint: parsed.wsEndpoint, port: parsed.port })

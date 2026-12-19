@@ -317,7 +317,7 @@ describe('RemoteBrowserLiveViewModal', () => {
     })).toBe(true)
   })
 
-  it('shows localized remote host guidance and a copyable install command when no Chromium browser is installed on the remote server', async () => {
+  it('shows localized remote host guidance and a copyable install command when no supported browser is installed on the remote server', async () => {
     const prevServerState = useServerConnectionStore.getState()
     useServerConnectionStore.setState({
       activeMode: 'remote',
@@ -353,7 +353,7 @@ describe('RemoteBrowserLiveViewModal', () => {
         })
       })
 
-      expect(await screen.findByText('No Chrome or Chromium browser is installed on remote host "2g2c-vps".')).toBeInTheDocument()
+      expect(await screen.findByText('No supported browser (Chrome, Chromium, or Firefox) is installed on remote host "2g2c-vps".')).toBeInTheDocument()
       const guidance = screen.getByTestId('remote-browser-install-guidance')
       expect(guidance).toHaveTextContent('deploy/server/install.sh')
       expect(screen.getByRole('button', { name: 'Copy command' })).toBeInTheDocument()

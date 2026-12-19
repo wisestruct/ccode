@@ -74,6 +74,13 @@ describe('BrowserUseSettings', () => {
     vi.useRealTimers()
   })
 
+  it('shows Firefox instead of Brave in the Chinese system browser heading', async () => {
+    useSettingsStore.setState({ locale: 'zh' })
+    render(<BrowserUseSettings />)
+
+    expect(await screen.findByText('系统浏览器（Chrome / Edge / Firefox）')).toBeInTheDocument()
+  })
+
   it('opens confirmation dialog before enabling and persists config on confirm', async () => {
     render(<BrowserUseSettings />)
 
@@ -145,7 +152,7 @@ describe('BrowserUseSettings', () => {
     expect(screen.getByText('Connected (Live Attach)')).toBeInTheDocument()
   })
 
-  it('launches Managed Isolated Chrome and supports disconnecting', async () => {
+  it('launches Managed Isolated Browser and supports disconnecting', async () => {
     const managedStatus: BrowserUseStatus = {
       ...baseStatus,
       chrome: {
@@ -167,7 +174,7 @@ describe('BrowserUseSettings', () => {
     })
 
     render(<BrowserUseSettings />)
-    await screen.findByText('Managed Isolated Chrome')
+    await screen.findByText('Managed Isolated Browser')
 
     fireEvent.click(screen.getByRole('button', { name: 'Launch managed browser' }))
     await waitFor(() => {
@@ -179,6 +186,65 @@ describe('BrowserUseSettings', () => {
     await waitFor(() => {
       expect(apiMock.disconnectChrome).toHaveBeenCalledTimes(1)
     })
+  })
+
+  it('launches managed Firefox without showing Chromium Live Attach controls', async () => {
+    const firefoxDetected = {
+      id: 'firefox' as const,
+      name: 'Firefox',
+      executablePath: '/usr/bin/firefox',
+      userDataDir: '/tmp/firefox',
+      devToolsActivePortPath: '',
+      hasDevToolsActivePort: false,
+      platform: 'linux',
+    }
+    const firefoxStatus: BrowserUseStatus = {
+      ...baseStatus,
+      chrome: {
+        ...baseStatus.chrome,
+        detectedBrowsers: [...baseStatus.chrome.detectedBrowsers, firefoxDetected],
+      },
+    }
+    const managedStatus: BrowserUseStatus = {
+      ...firefoxStatus,
+      chrome: {
+        ...firefoxStatus.chrome,
+        mode: 'managed',
+        browserId: 'firefox',
+        browserName: 'Firefox',
+        browserVersion: 'Firefox/162.0.1',
+        port: 45678,
+      },
+    }
+    apiMock.getStatus.mockResolvedValueOnce(firefoxStatus)
+    apiMock.launchManagedChrome
+      .mockRejectedValueOnce(new Error('firefox launch boom'))
+      .mockResolvedValueOnce({
+        ok: true,
+        chrome: managedStatus.chrome,
+        status: managedStatus,
+      })
+
+    render(<BrowserUseSettings />)
+    await screen.findByTestId('detected-browser-firefox')
+    fireEvent.click(screen.getByTestId('detected-browser-firefox'))
+
+    expect(screen.getByText('Managed only')).toBeInTheDocument()
+    expect(screen.getByTestId('firefox-managed-guidance')).toHaveTextContent('Firefox uses managed launch')
+    expect(screen.queryByRole('button', { name: '2-step setup guide' })).not.toBeInTheDocument()
+    expect(screen.queryByTestId('chrome-live-attach-wizard')).not.toBeInTheDocument()
+    expect(screen.queryByText('chrome://inspect/#remote-debugging')).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Launch managed browser' }))
+    expect(await screen.findByText('firefox launch boom')).toBeInTheDocument()
+    expect(screen.getByTestId('firefox-managed-guidance')).toHaveTextContent('firefox launch boom')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Launch managed browser' }))
+    await waitFor(() => {
+      expect(apiMock.launchManagedChrome).toHaveBeenCalledTimes(2)
+      expect(apiMock.launchManagedChrome).toHaveBeenCalledWith({ browserId: 'firefox' })
+    })
+    expect(await screen.findByText('Connected (Managed)')).toBeInTheDocument()
   })
 
   it('handles loading/config errors, settings toggles, target changes, awaiting_approval, and Chrome errors', async () => {
@@ -331,13 +397,13 @@ describe('BrowserUseSettings', () => {
     render(<BrowserUseSettings />)
     await screen.findByText('Google Chrome')
 
-    const headlessToggle = screen.getByLabelText('Run Managed Chrome headless')
+    const headlessToggle = screen.getByLabelText('Run managed browser headless')
     fireEvent.click(headlessToggle)
     await waitFor(() => {
       expect(apiMock.updateConfig).toHaveBeenCalledWith({ managedChromeHeadless: true })
     })
 
-    const autoLaunchToggle = screen.getByLabelText('Auto-launch Managed Chrome on demand')
+    const autoLaunchToggle = screen.getByLabelText('Auto-launch managed browser on demand')
     fireEvent.click(autoLaunchToggle)
     await waitFor(() => {
       expect(apiMock.updateConfig).toHaveBeenCalledWith({ autoLaunchManagedChrome: true })
@@ -398,7 +464,7 @@ describe('BrowserUseSettings', () => {
     try {
       render(<BrowserUseSettings />)
       const guidance = await screen.findByTestId('settings-remote-browser-install-guidance')
-      expect(guidance).toHaveTextContent('No Chrome or Chromium browser is installed on remote host "2g2c-vps".')
+      expect(guidance).toHaveTextContent('No supported browser (Chrome, Chromium, or Firefox) is installed on remote host "2g2c-vps".')
       expect(guidance).toHaveTextContent('deploy/server/install.sh')
       expect(screen.getByRole('button', { name: 'Copy command' })).toBeInTheDocument()
     } finally {

@@ -102,6 +102,7 @@ const DETECTED_BROWSER_IDS = new Set<DetectedBrowserId>([
   'edge',
   'brave',
   'chromium',
+  'firefox',
 ])
 
 export function parseBrowserUseConfigPatch(

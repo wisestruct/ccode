@@ -153,12 +153,12 @@ export function BrowserUseSettings() {
   // Poll every 1.5s while the 2-step Live Attach wizard is open so turning on
   // remote debugging in Chrome turns the status indicator green automatically.
   useEffect(() => {
-    if (!wizardOpen || chromeConnected) return
+    if (!wizardOpen || selectedBrowserId === 'firefox' || chromeConnected) return
     const timer = window.setInterval(() => {
       void fetchStatus({ silent: true })
     }, DETECT_POLL_INTERVAL_MS)
     return () => window.clearInterval(timer)
-  }, [wizardOpen, chromeConnected, fetchStatus])
+  }, [wizardOpen, selectedBrowserId, chromeConnected, fetchStatus])
 
   const patchConfig = async (patch: Partial<BrowserUseConfig>): Promise<boolean> => {
     const requestSeq = ++configMutationSeqRef.current
@@ -450,7 +450,7 @@ export function BrowserUseSettings() {
         </SettingsSection>
       )}
 
-      {/* ─── System Browser (Chrome / Edge / Brave) ─── */}
+      {/* ─── System Browser (Chrome / Edge / Brave / Firefox) ─── */}
       <SettingsSection
         title={t('settings.browserUse.sectionChrome')}
         description={t('settings.browserUse.sectionChromeDesc')}
@@ -574,9 +574,11 @@ export function BrowserUseSettings() {
                           </span>
                         </div>
                         <Badge tone={browser.hasDevToolsActivePort ? 'success' : 'neutral'} size="xs" pill={false}>
-                          {browser.hasDevToolsActivePort
-                            ? t('settings.browserUse.debugPortReady')
-                            : t('settings.browserUse.debugPortOff')}
+                          {browser.id === 'firefox'
+                            ? t('settings.browserUse.managedOnlyBadge')
+                            : browser.hasDevToolsActivePort
+                              ? t('settings.browserUse.debugPortReady')
+                              : t('settings.browserUse.debugPortOff')}
                         </Badge>
                       </button>
                     )
@@ -586,8 +588,8 @@ export function BrowserUseSettings() {
             </div>
           </SettingsBlock>
 
-          {/* Live Attach 2-step interactive wizard (GUI hosts only; headless remote servers have no chrome://inspect UI) */}
-          {!isHeadlessRemote ? (
+          {/* Chromium Live Attach 2-step interactive wizard (GUI hosts only; headless remote servers have no chrome://inspect UI) */}
+          {!isHeadlessRemote && selectedBrowser?.id !== 'firefox' ? (
           <SettingsBlock>
             <div className="space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -699,13 +701,29 @@ export function BrowserUseSettings() {
               ) : null}
             </div>
           </SettingsBlock>
+          ) : selectedBrowser?.id === 'firefox' ? (
+            <SettingsBlock>
+              <div className="space-y-3" data-testid="firefox-managed-guidance">
+                <div>
+                  <div className="text-[13px] font-medium text-[var(--color-text-primary)]">
+                    {t('settings.browserUse.firefoxManagedTitle')}
+                  </div>
+                  <p className="mt-0.5 text-xs leading-[1.5] text-[var(--color-text-tertiary)]">
+                    {t('settings.browserUse.firefoxManagedDesc')}
+                  </p>
+                </div>
+                {chromeError ? (
+                  <Notice tone="error">{chromeError}</Notice>
+                ) : null}
+              </div>
+            </SettingsBlock>
           ) : chromeError ? (
             <SettingsBlock>
               <Notice tone="error">{chromeError}</Notice>
             </SettingsBlock>
           ) : null}
 
-          {/* Managed Isolated Chrome */}
+          {/* Managed Isolated Browser */}
           <SettingsRow
             title={t('settings.browserUse.managedChromeTitle')}
             description={t('settings.browserUse.managedChromeDesc')}

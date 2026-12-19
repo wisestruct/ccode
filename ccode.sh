@@ -8,7 +8,7 @@ NODE_HOME="/opt/node-v${NODE_VERSION}-linux-x64"
 BUN_HOME="/opt/bun-v${BUN_VERSION}-linux-x64"
 SERVER_CLI="${PROJECT_DIR}/bin/claude-haha"
 WEB_INDEX="${PROJECT_DIR}/desktop/dist/index.html"
-PORT=9611
+PORT=9612
 LOG_FILE=/root/ccode-webui.log
 PID_FILE=/root/ccode-webui.pid
 

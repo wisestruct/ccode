@@ -89,7 +89,7 @@ const BROWSER_USE_MCP_TOOLS: readonly McpTool[] = [
   {
     name: 'BrowserTabs',
     description:
-      'List, open, focus, or close tabs in the active Browser Use target (Workspace Browser or connected System Chrome/Edge/Brave). Use action="list" to inspect open tabs before focusing or closing.',
+      'List, open, focus, or close tabs in the active Browser Use target (Workspace Browser or connected System Chrome/Edge/Brave/Firefox). Use action="list" to inspect open tabs before focusing or closing.',
     inputSchema: toMcpInputSchema(browserTabsSchema),
   },
   {
@@ -130,7 +130,7 @@ export function buildAntigravityBrowserUsePrompt(): string {
   const header = [
     `# cc-haha Browser Use MCP (${ANTIGRAVITY_BROWSER_USE_SERVER_NAME})`,
     `When the user asks to browse, test, inspect, or automate web pages, dashboards, docs, or local dev servers, use the MCP tools provided by \`${ANTIGRAVITY_BROWSER_USE_SERVER_NAME}\` (\`BrowserTabs\`, \`BrowserNavigate\`, \`BrowserSnapshot\`, \`BrowserAct\`, \`BrowserInspect\`, \`BrowserTakeover\`).`,
-    'These tools drive cc-haha\'s built-in Workspace Browser (`target: "workspace"`) and the user\'s connected System/Managed Chrome/Edge/Brave browser configured in cc-haha Settings (`target: "chrome"`, or `target: "auto"` to follow Settings).',
+    'These tools drive cc-haha\'s built-in Workspace Browser (`target: "workspace"`) and the user\'s connected System/Managed Chrome/Edge/Brave/Firefox browser configured in cc-haha Settings (`target: "chrome"`, or `target: "auto"` to follow Settings).',
     'Browser Use is already enabled in cc-haha Settings for this session. Prefer these MCP tools over `/browser`, shell browser scripts, or Computer Use for web tasks. When a user message includes `<browser-use-request target="...">`, honor that target preference.',
     'If `BrowserTakeover` is called — or if `BrowserAct` stops with a pending takeover (`stoppedReason: "takeover"` or `"sensitive_gate"`) — immediately stop calling browser tools, briefly tell the user what to complete in the browser, and end your turn so they can click Resume.',
   ].join('\n')

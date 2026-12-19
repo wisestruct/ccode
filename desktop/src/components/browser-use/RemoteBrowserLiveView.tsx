@@ -169,6 +169,7 @@ export function RemoteBrowserLiveView({
   const [resuming, setResuming] = useState(false)
   const [aborting, setAborting] = useState(false)
   const [launchingChrome, setLaunchingChrome] = useState(false)
+  const autoLaunchAttemptedRef = useRef(false)
   const [clickRipple, setClickRipple] = useState<{ x: number; y: number; seq: number } | null>(null)
 
   const sessionTakeover = useBrowserUseStore((state) =>
@@ -495,14 +496,14 @@ export function RemoteBrowserLiveView({
     })
   }
 
-  const handleReconnect = () => {
+  const handleReconnect = useCallback(() => {
     setError(null)
     setActionError(null)
     setDisconnected(false)
     setReconnectAttempt((prev) => prev + 1)
-  }
+  }, [])
 
-  const handleLaunchRemoteChrome = async () => {
+  const handleLaunchRemoteChrome = useCallback(async () => {
     setLaunchingChrome(true)
     setError(null)
     setActionError(null)
@@ -519,7 +520,7 @@ export function RemoteBrowserLiveView({
     } finally {
       setLaunchingChrome(false)
     }
-  }
+  }, [handleReconnect, t])
 
   const handleOpenSettings = () => {
     useUIStore.getState().setPendingSettingsTab('browserUse')
@@ -635,6 +636,12 @@ export function RemoteBrowserLiveView({
   const installBrowserCommand = buildRemoteBrowserInstallCommand(hostInfo)
   const isWorkspace = variant === 'workspace'
   const showTabBar = connected && (isWorkspace ? remoteTabs.length > 0 : remoteTabs.length > 1)
+
+  useEffect(() => {
+    if (!isWorkspace || !active || !isChromeNotRunningError || autoLaunchAttemptedRef.current) return
+    autoLaunchAttemptedRef.current = true
+    void handleLaunchRemoteChrome()
+  }, [active, handleLaunchRemoteChrome, isChromeNotRunningError, isWorkspace])
 
   return (
     <div
